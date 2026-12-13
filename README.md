@@ -1,404 +1,210 @@
 <div align="center">
 
-# 💍 clash-onering
+# clash-onering
 
-**Mihomo (Clash Meta) + OneRing SNI Patch**
+**Mihomo (Clash Meta `v1.19.29`) + OneRing v2 Core Kit**
 
-*Bypass DPI — ISP hanya melihat koneksi ke CDN publik*
+*Fokus build core Mihomo dengan OneRing v2 (`desync`, `front`, `split`, `real`), DNS/SNI guard, dan kompatibilitas `interface-name` di `proxy-groups`.*
 
 [![Release](https://img.shields.io/github/v/release/jhopan/clash-onering?style=for-the-badge&logo=github&color=2ea44f)](https://github.com/jhopan/clash-onering/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 [![Engine](https://img.shields.io/badge/engine-Mihomo%20v1.19.29-orange?style=for-the-badge&logo=go)](https://github.com/MetaCubeX/mihomo)
 [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey?style=for-the-badge)](#-download-prebuilt-binary)
 
-```
-onering:REAL_DOMAIN:BUG_DOMAIN
-   │                    │
-   ▼                    ▼
-TLS SNI              TCP / server
-(domain milikmu)     (CDN/bug gratis)
+```text
+onering:REAL_DOMAIN:BUG_DOMAIN[:MODE]
+   │                  │          └── desync (default) | front | split | real
+   │                  └───────────── bug/CDN target (support.zoom.us, dll)
+   └──────────────────────────────── domain asli (WS Host + verifikasi cert TLS)
 ```
 
 </div>
 
 ---
 
-## ✨ Apa itu OneRing?
+## Status Uji Core (OneRing v2)
 
-OneRing memisahkan **identitas TLS** dari **tujuan koneksi**:
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Config:  servername = "onering:vpn.domainmu.id:support.zoom.us"│
-│                              │                    │              │
-│                        real domain          bug domain           │
-│                              ▼                    ▼              │
-│  ISP melihat ──────► support.zoom.us (CDN publik, aman)         │
-│  Server menerima ──► vpn.domainmu.id (SNI asli, TLS valid)      │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-> 💡 **Hasil:** DPI tidak bisa memblokir koneksi VPN karena yang terlihat hanya traffic ke CDN besar (Zoom, Cloudflare, dll).
+- **Teruji live di OpenWrt `23.05.5` (`linux/arm64` + OpenClash):**
+  - Core `Mihomo Meta 1.19.29-onering` (`-tags with_gvisor`) berjalan normal di `stb-jhopan` dan `stb-naomi` dengan config eksisting (`interface-name` pada `proxy-groups` dan `tun.stack: gvisor`).
+  - **Mode `desync` aktif di OpenClash (`user=nobody`):** log core mengonfirmasi injeksi Fake-SNI (`support.zoom.us`, `TTL=3`) mewarisi `SO_MARK` (`routing-mark: 666`) dan `SO_BINDTODEVICE` modem tanpa `EPERM`, lalu memecah ClientHello asli (`REAL`) agar diterima Cloudflare tanpa `403`.
+  - **Panduan pakai lengkap:** **[docs/howtouse.md](docs/howtouse.md)** | **Riwayat perubahan:** **[CHANGELOG.md](CHANGELOG.md)**.
 
 ---
 
-## 📋 Daftar Isi
+## Daftar Isi
 
-- [Download](#-download-prebuilt-binary)
-- [Cara Kerja](#-cara-kerja-onering)
-- [Config Proxy](#️-config-proxy)
-- [Config DNS](#-config-dns-wajib-baca)
-- [Deploy](#-deploy)
-- [Build dari Source](#️-build-dari-source)
-- [Troubleshooting](#-troubleshooting)
-- [Ekosistem](#-ekosistem-onering)
+- [Cara Kerja OneRing v2](#cara-kerja-onering-v2)
+- [Build Core dari Source](#build-core-dari-source)
+- [Download Prebuilt Binary](#download-prebuilt-binary)
+- [Ringkasan Config Proxy & DNS (0-Leak)](#ringkasan-config-proxy--dns-0-leak)
+- [Deploy ke OpenClash](#deploy-ke-openclash)
+- [Ekosistem OneRing](#ekosistem-onering)
 
 ---
 
-## ⬇️ Download Prebuilt Binary
+## Cara Kerja OneRing v2
 
-**👉 [Releases](https://github.com/jhopan/clash-onering/releases)**
+Patch ditempatkan di `component/tls/onering*.go`, `transport/vmess/{tls,websocket}.go`, `adapter/outbound/{vless,vmess,trojan,hysteria,hysteria2,tuic}.go`, `adapter/parser.go`, `component/dialer/`, dan `adapter/outboundgroup/`:
 
-| File | Platform | Perangkat |
-|:---|:---|:---|
-| `mihomo.linux.arm64.onering` | Linux ARM64 | OpenWrt / STB / Raspberry Pi / VPS ARM |
-| `mihomo.linux.amd64.onering` | Linux x64 | VPS / server / desktop Linux |
-| `mihomo.linux.armv7.onering` | Linux ARMv7 | OpenWrt 32-bit / router lama |
-| `mihomo.windows.amd64.onering.exe` | Windows x64 | Desktop / laptop |
-| `mihomo.windows.arm64.onering.exe` | Windows ARM64 | Surface / Snapdragon PC |
+| Mode | Format `servername` / `sni` | SNI Kawat (ClientHello) | Verifikasi Cert TLS | WS / gRPC / XHTTP `Host` | Cocok untuk |
+|---|---|---|---|---|---|
+| `desync` *(default)* | `onering:REAL:BUG` atau `:desync` | Fake **`BUG`** (`TTL=3`, `TCP_REPAIR` + `SOCK_RAW`) + split **`REAL`** | Strict ke `REAL` | **`REAL`** | **Cloudflare / CDN** (`server: support.zoom.us`), fallback otomatis ke `split` di non-root/Windows |
+| `front` | `onering:REAL:BUG:front` | **`BUG`** | **Strict via `NameCertVerify = REAL`** | **`REAL`** | VPS langsung / origin yang mengizinkan fronting |
+| `split` | `onering:REAL:BUG:split` | **`REAL`** (record ClientHello dipecah 2 + jeda 1 ms) | Strict ke `REAL` | **`REAL`** | Windows / non-root tanpa `CAP_NET_RAW` |
+| `real` | `onering:REAL:BUG:real` | `REAL` | Strict ke `REAL` | `REAL` | Kompatibilitas v1 |
 
-```bash
-# Verifikasi integritas
-sha256sum -c SHA256SUMS.txt
-```
+### Tambahan di Core `v1.19.29-onering`
 
----
-
-## 🔬 Cara Kerja OneRing
-
-Patch `ParseOneRing()` di `adapter/outbound/` — 4 baris per protocol, di-resolve sebelum koneksi TLS dibuat:
-
-```go
-// OneRing: onering:real:bug → SNI = real domain
-if real, _ := ParseOneRing(option.SNI); real != "" {
-    option.SNI = real
-}
-```
-
-### Protocol yang Didukung
-
-| Protocol | Config Key | Status |
-|:---|:---|:---:|
-| VLESS | `servername` | ✅ |
-| VMess | `servername` | ✅ |
-| Trojan | `sni` | ✅ |
-| Hysteria | `sni` | ✅ |
-| Hysteria2 | `sni` | ✅ |
-| TUIC | `sni` | ✅ |
-
-> ⚠️ **PENTING:** VLESS & VMess pakai **`servername`**, BUKAN `sni`. Key `sni:` di VLESS diabaikan diam-diam oleh Mihomo — patch tidak akan trigger. `sni` hanya valid untuk Trojan/Hysteria/Hysteria2/TUIC.
+- **Restorasi `interface-name` di `proxy-groups`:** Mihomo `v1.19.29` resmi menghapus `interface-name` di `proxy-groups`. Kit ini memulihkannya lewat context dialer (`select`, `fallback`, `url-test`, `load-balance`, dan `URLTest`) agar config multi-modem (`W1_VPN1`, `W2_VPN2`, `W3_VPN2`, `W*_DIRECT`) tetap berjalan langsung.
+- **Alias `sni:` di `vless` / `vmess`:** key `sni:` otomatis dipetakan ke `servername` bila `servername:` tidak diisi.
+- **DNS & Header Guard:** `dialer.parseAddr` menolak host mentah `onering:...`, dan `EffectiveHostName()` memastikan header HTTP `Host` / gRPC `:authority` / XHTTP `Host` selalu memakai `REAL`.
 
 ---
 
-## ⚙️ Config Proxy
+## Build Core dari Source
 
-### VLESS + WebSocket + TLS
-
-```yaml
-proxies:
-  - name: "vless-onering"
-    type: vless
-    server: support.zoom.us          # ← bug domain (TCP target)
-    port: 443
-    uuid: UUID-KAMU
-    network: ws
-    tls: true
-    servername: "onering:vpn.domainmu.id:support.zoom.us"
-    ws-opts:
-      path: /vless
-      headers:
-        Host: vpn.domainmu.id
-    client-fingerprint: chrome
-```
-
-### Trojan + TLS
-
-```yaml
-proxies:
-  - name: "trojan-onering"
-    type: trojan
-    server: support.zoom.us          # ← bug domain (TCP target)
-    port: 443
-    password: PASSWORD
-    sni: "onering:vpn.domainmu.id:support.zoom.us"
-    udp: true
-```
-
-### Hysteria2
-
-```yaml
-proxies:
-  - name: "hy2-onering"
-    type: hysteria2
-    server: support.zoom.us          # ← bug domain (TCP target)
-    port: 443
-    password: PASSWORD
-    sni: "onering:vpn.domainmu.id:support.zoom.us"
-```
-
-### Ringkasan Field
-
-| Field | Isi | Fungsi |
-|:---|:---|:---|
-| `server` | bug domain | TCP dial target (yang dilihat ISP) |
-| `servername` / `sni` | `onering:REAL:BUG` | format OneRing |
-| WS `Host` | real domain | header WebSocket |
-
----
-
-## 🌐 Config DNS (WAJIB BACA)
-
-> 🚨 **Salah set DNS = proxy `alive:false`.** Ini penyebab #1 kegagalan OneRing di OpenClash.
-
-### Dua Fase DNS
-
-```
-┌────────────────────────────────────────────────────────────────────┐
-│  FASE 1: BOOTSTRAP (proxy BELUM hidup)                             │
-│  ┌──────────────────────────────────────────────────────────────┐  │
-│  │ proxy-server-nameserver                                      │  │
-│  │ → Resolve bug domain (support.zoom.us) untuk dial pertama    │  │
-│  │ → HARUS pakai DNS yang reachable TANPA proxy                 │  │
-│  └──────────────────────────────────────────────────────────────┘  │
-│                                                                    │
-│  FASE 2: BROWSING (proxy SUDAH hidup)                              │
-│  ┌──────────────────────────────────────────────────────────────┐  │
-│  │ nameserver / fallback                                        │  │
-│  │ → Resolve domain browsing (google.com, youtube.com, dll)     │  │
-│  │ → Keluar lewat tunnel VPN (anti DNS leak)                    │  │
-│  └──────────────────────────────────────────────────────────────┘  │
-└────────────────────────────────────────────────────────────────────┘
-```
-
-### Masalah Chicken-and-Egg
-
-```
-proxy-server-nameserver: 8.8.8.8
-         │
-         ▼
-Proxy belum hidup → 8.8.8.8 tidak reachable
-         │
-         ▼
-Gagal resolve support.zoom.us → proxy tidak bisa mulai 💀
-```
-
-**Solusi:** pakai `system://` (auto ikut DNS koneksi aktif) atau DNS gateway lokal.
-
-### Config Rekomendasi
-
-```yaml
-dns:
-  enable: true
-  ipv6: false
-  enhanced-mode: redir-host
-
-  # ─── FASE 1: Bootstrap (sebelum proxy hidup) ───
-  # system:// = auto ikut DNS koneksi aktif (modem/USB tethering/apapun)
-  # Urutan TIDAK berpengaruh — semua di-query paralel, tercepat menang
-  proxy-server-nameserver:
-    - system://
-    - 8.8.8.8
-    - 1.1.1.1
-
-  # ─── FASE 2: Browsing (setelah proxy hidup, lewat tunnel) ───
-  nameserver:
-    - 8.8.8.8
-    - 1.1.1.1
-  fallback:
-    - 8.8.4.4
-    - 1.0.0.1
-```
-
-### Catatan Penting
-
-| # | Catatan |
-|:---:|:---|
-| 1 | **Urutan tidak berpengaruh** — Mihomo query semua server secara paralel (`batchExchange`), ambil jawaban sukses pertama |
-| 2 | **`system://`** paling universal — otomatis ikut DNS gateway aktif. Ganti modem ↔ USB tethering tanpa ubah config |
-| 3 | **`dhcp://<iface>`** (misal `dhcp://usb0`) juga didukung — auto-discover DNS dari DHCP interface tertentu |
-| 4 | **DNS leak aman** — TUN mode hijack semua port 53 → DNS browsing keluar lewat tunnel. ISP hanya lihat 1 query bootstrap ke bug domain |
-| 5 | **ISP Indonesia sering intercept DNS** — query ke IP manapun dijawab DNS operator (transparent hijack). Membantu bootstrap, tapi jangan jadikan acuan test |
-| 6 | **`ipv6: false` wajib** — jika bug domain resolve IPv6-only tapi perangkat tidak punya route IPv6 → dial gagal |
-
----
-
-## 🚀 Deploy
-
-### OpenClash (OpenWrt / STB)
-
-```bash
-# 1. Upload binary (sesuaikan arsitektur)
-scp dist/mihomo.linux.arm64.onering root@ROUTER:/tmp/mihomo
-
-# 2. Replace core OpenClash
-ssh root@ROUTER '
-  cp /etc/openclash/core/clash_meta /etc/openclash/core/clash_meta.bak
-  mv /tmp/mihomo /etc/openclash/core/clash_meta
-  chmod +x /etc/openclash/core/clash_meta
-  /etc/openclash/core/clash_meta version
-'
-
-# 3. Matikan auto-update core di OpenClash (kalau tidak, binary patch ketimpa)
-```
-
-### VPS / Server Linux
-
-```bash
-scp dist/mihomo.linux.amd64.onering root@SERVER:/usr/local/bin/mihomo
-ssh root@SERVER 'chmod +x /usr/local/bin/mihomo && mihomo version'
-```
-
-### Windows
-
-```bat
-dist\mihomo.windows.amd64.onering.exe -d config_dir
-```
-
----
-
-## 🛠️ Build dari Source
+Repo ini berfokus pada pembuatan dan pemeliharaan binary core **Mihomo + OneRing v2**.
 
 ### Syarat
 
 | Syarat | Info |
-|:---|:---|
-| Go 1.24+ | `go version` |
-| Git | clone Mihomo base |
-| Internet | saat pertama `apply.sh` |
-| Windows | gunakan Git Bash / WSL |
+|---|---|
+| Go `1.26+` | `go version` |
+| Git | clone `MetaCubeX/mihomo` (`v1.19.29`) |
+| Shell | Linux / macOS / Git Bash atau WSL di Windows |
 
-### Satu Perintah
-
-```bash
-bash build.sh --ver v1.19.29 all           # semua platform
-bash build.sh --ver v1.19.29 linux-arm64   # hanya arm64
-bash build.sh -v 1.19.29 windows-amd64     # Windows
-bash build.sh --force --ver v1.19.30 all   # versi baru
-```
-
-### Dua Langkah
+### Perintah Build
 
 ```bash
-bash apply.sh v1.19.29    # unduh + patch
-bash build.sh linux-arm64
-```
+# 1. Lihat daftar tag Mihomo terbaru
+bash apply.sh --list
 
-### Semua Target
+# 2. Clone + apply patch + build (sudah menyertakan -tags with_gvisor)
+bash build.sh --ver v1.19.29 linux-arm64    # OpenWrt / STB ARM64
+bash build.sh --ver v1.19.29 linux-amd64    # Linux x64 / VPS
+bash build.sh --ver v1.19.29 linux-arm      # OpenWrt ARMv7
+bash build.sh --ver v1.19.29 windows-amd64  # Windows x64
+bash build.sh --ver v1.19.29 all            # arm64 + amd64 + win64
 
-| Target | Platform | Gunakan untuk |
-|:---|:---|:---|
-| `host` | OS sekarang | test lokal |
-| `linux-arm64` | Linux ARM64 | OpenWrt / STB / Pi / VPS ARM |
-| `linux-amd64` | Linux x64 | VPS / server |
-| `linux-arm` | Linux ARMv7 | OpenWrt 32-bit (GOARM=7) |
-| `windows-amd64` | Windows x64 | desktop |
-| `windows-arm64` | Windows ARM | Surface / Snapdragon |
-| `all` | arm64+amd64+win64 | release bundle |
-
-### Update Versi
-
-```bash
-bash apply.sh --list                          # lihat tag terbaru
-bash build.sh --force --ver v1.x.y all       # build versi baru
+# 3. Verifikasi patch, unit test Go (component/tls), & binary
 bash verify.sh
 ```
 
-<details>
-<summary><b>Jika patch conflict</b></summary>
-
-```bash
-cd mihomo
-git apply --reject ../onering.patch
-# edit manual adapter/outbound/ per protocol
-# tambah ParseOneRing call setelah SNI/serverName di-set
-git add adapter/outbound/
-git commit -m "OneRing"
-git diff HEAD~1 adapter/outbound/ > ../onering.patch
-cd .. && bash build.sh all
-```
-
-</details>
+| Target | Platform | Output |
+|---|---|---|
+| `host` | OS sekarang | `dist/mihomo.<os>.<arch>.onering` |
+| `linux-arm64` | Linux ARM64 | `dist/mihomo.linux.arm64.onering` |
+| `linux-amd64` | Linux x64 | `dist/mihomo.linux.amd64.onering` |
+| `linux-arm` | Linux ARMv7 (`GOARM=7`) | `dist/mihomo.linux.armv7.onering` |
+| `windows-amd64` | Windows x64 | `dist/mihomo.windows.amd64.onering.exe` |
+| `windows-arm64` | Windows ARM64 | `dist/mihomo.windows.arm64.onering.exe` |
 
 ---
 
-## 🔧 Troubleshooting
+## Download Prebuilt Binary
 
-| Gejala | Penyebab | Fix |
-|:---|:---|:---|
-| Proxy tidak muncul di provider | YAML rusak (indentasi/quote) | Validasi YAML, pastikan indentasi 2 spasi |
-| Proxy muncul tapi `alive:false` | DNS bootstrap gagal | Ganti `proxy-server-nameserver` ke `system://` |
-| OneRing tidak trigger di VLESS | Pakai key `sni:` | Ganti ke **`servername:`** |
-| Dial timeout | Bug domain resolve IPv6-only | Set `ipv6: false` di DNS config |
-| Tiba-tiba mati | Koneksi data modem/tethering putus | Cek internet mentah dulu sebelum curiga config |
-| Core ketimpa versi resmi | Auto-update OpenClash aktif | Matikan auto-update core di settings OpenClash |
+**[Releases](https://github.com/jhopan/clash-onering/releases)**
 
-### Cara Debug
+---
+
+## Ringkasan Config Proxy & DNS (0-Leak)
+
+Contoh proxy VLESS WS TLS dengan OneRing v2 `desync` (sertifikat diverifikasi strict ke `REAL`):
+
+```yaml
+proxies:
+  - name: Jhopan-Neva-Zoom
+    type: vless
+    server: support.zoom.us
+    port: 443
+    uuid: UUID-KAMU
+    network: ws
+    tls: true
+    skip-cert-verify: false
+    servername: onering:vpn.domainmu.id:support.zoom.us:desync
+    client-fingerprint: chrome
+    ws-opts:
+      path: /vless
+      headers:
+        Host: vpn.domainmu.id
+    udp: true
+```
+
+Agar **0 DNS leak** (tidak ada query DNS polos keluar modem saat koneksi awal maupun browsing):
+
+```yaml
+hosts:
+  "support.zoom.us":
+    - 170.114.45.6
+    - 170.114.46.6
+
+dns:
+  enable: true
+  ipv6: false
+  use-hosts: true
+  enhanced-mode: redir-host
+  default-nameserver:
+    - 1.1.1.1
+  nameserver:
+    - "https://1.1.1.1/dns-query#Internet"
+    - "https://dns.google/dns-query#Internet"
+  proxy-server-nameserver:
+    - 1.1.1.1
+```
+
+Detail lengkap (termasuk kill-switch OpenWrt, `SAFE_PATHS`, dan troubleshooting) ada di **[docs/howtouse.md](docs/howtouse.md)**.
+
+---
+
+## Deploy ke OpenClash
 
 ```bash
-# 1. Stop OpenClash, test internet mentah
-/etc/init.d/openclash stop
-curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://1.1.1.1
+scp dist/mihomo.linux.arm64.onering root@ROUTER:/etc/openclash/core/clash_meta.new
+ssh root@ROUTER '
+  cp /etc/openclash/core/clash_meta /etc/openclash/core/clash_meta.bak
+  rm -f /etc/openclash/core/clash_meta
+  mv /etc/openclash/core/clash_meta.new /etc/openclash/core/clash_meta
+  chmod 755 /etc/openclash/core/clash_meta
+  /etc/openclash/core/clash_meta -v
+'
+```
 
-# 2. Kalau internet mentah OK, start lagi dan cek log
-/etc/init.d/openclash start
-cat /tmp/openclash.log | grep -iE 'error|fail|dial|lookup'
+> **Catatan OpenClash lawas (`0.46.050-beta`):** jika config memakai `external-ui: "/usr/share/openclash/ui"`, tambahkan `export SAFE_PATHS="/usr/share/openclash/ui"` di `/etc/init.d/openclash` dan `/usr/share/openclash/openclash.sh` (detail di [docs/howtouse.md](docs/howtouse.md)).
 
-# 3. Cek proxy status via API
-curl -s -H 'Authorization: Bearer SECRET' http://127.0.0.1:9090/providers/proxies
+---
+
+## Isi Repo
+
+```text
+clash-onering/
+├── onering.patch      ← patch OneRing v2 + unit test + interface-name group
+├── onering.go         ← helper ParseOneRing() di adapter/outbound
+├── apply.sh           ← clone Mihomo & terapkan patch
+├── build.sh           ← build core (-tags with_gvisor) multi-platform
+├── verify.sh          ← cek patch, test component/tls, & binary
+├── docs/howtouse.md   ← panduan pakai lengkap OneRing v2 & 0-leak OpenClash
+├── CHANGELOG.md       ← catatan rilis & perubahan
+├── LICENSE            ← MIT © JhopanStore
+└── README.md
 ```
 
 ---
 
-## 🌐 Ekosistem OneRing
+## Ekosistem OneRing
 
 | Repo | Engine | Config Key |
-|:---|:---|:---|
+|---|---|---|
 | [xray-onering](https://github.com/jhopan/xray-onering) | Xray-core | `serverName` |
 | [singbox-onering](https://github.com/jhopan/singbox-onering) | sing-box | `server_name` |
 | **[clash-onering](https://github.com/jhopan/clash-onering)** ← kamu di sini | Mihomo/Clash | `servername` / `sni` |
 
 ---
 
-## 📦 Isi Repo
+## Credits & Lisensi
 
-```
-clash-onering/
-├── onering.patch   ← patch 6 protocol outbound (+4 baris per file)
-├── onering.go      ← ParseOneRing() — file baru di adapter/outbound
-├── apply.sh        ← pilih versi → clone Mihomo → apply patch
-├── build.sh        ← --ver VER → apply + build binary
-├── verify.sh       ← cek patch / tree / binary
-├── LICENSE         ← MIT © JhopanStore
-└── README.md
-```
-
----
-
-<div align="center">
-
-## 📜 Credits & Lisensi
-
-| | |
-|:---|:---|
-| 👨‍💻 Developer | **JhopanStore** |
-| 💡 Metode OneRing | [dharak36/xray-onering](https://github.com/dharak36/xray-onering) |
-| ⚙️ Engine | [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) — GPL-3.0 |
+- **JhopanStore** — Developer `clash-onering` & OneRing v2 port
+- **dharak36/xray-onering** — Inspirasi awal metode OneRing SNI
+- **MetaCubeX/mihomo** — Engine upstream (GPL-3.0)
 
 **Kit ini** (patch, script, docs): **MIT License** © JhopanStore
 **Binary hasil build**: mengandung Mihomo (GPL-3.0 upstream)
-
----
-
-*Made with 💍 by JhopanStore*
-
-</div>

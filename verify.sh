@@ -17,9 +17,11 @@ echo "=== Mihomo/Clash OneRing verify (JhopanStore) ==="
 if [ -d mihomo ]; then
   grep -q "func ParseOneRing" mihomo/adapter/outbound/onering.go 2>/dev/null && echo "OK tree onering.go" || { echo "FAIL tree onering.go"; fail=1; }
   for f in vless vmess trojan hysteria hysteria2 tuic; do
-    grep -q "ParseOneRing" mihomo/adapter/outbound/${f}.go 2>/dev/null \
+    grep -qE "EffectiveHostName|ParseOneRing" mihomo/adapter/outbound/${f}.go 2>/dev/null \
       && echo "OK $f patched" || { echo "FAIL $f"; fail=1; }
   done
+  grep -q "OneRingSpec" mihomo/component/tls/onering.go 2>/dev/null && echo "OK component/tls/onering.go" || { echo "FAIL component/tls/onering.go"; fail=1; }
+  grep -q "InterfaceFromContext" mihomo/component/dialer/options.go 2>/dev/null && echo "OK group interface-name restored" || { echo "FAIL group interface-name"; fail=1; }
   [ -f mihomo/.onering-base ] && echo "OK base pin $(tr -d '\r\n' < mihomo/.onering-base)"
 else
   echo "SKIP no mihomo tree (run apply.sh)"
@@ -39,28 +41,8 @@ else
   echo "SKIP no binary"
 fi
 
-if command -v go >/dev/null; then
-  PARSE_GO="$(go env GOPATH)/clash_onering_check.go"
-  mkdir -p "$(dirname "$PARSE_GO")"
-  cat > "$PARSE_GO" <<'GO'
-package main
-import ("fmt"; "os"; "strings")
-func ParseOneRing(s string) (real, bug string) {
-  const p = "onering:"
-  if !strings.HasPrefix(strings.ToLower(s), p) { return "", "" }
-  parts := strings.SplitN(s, ":", 3)
-  if len(parts) != 3 || parts[1] == "" || parts[2] == "" { return "", "" }
-  return strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
-}
-func main() {
-  r,b := ParseOneRing("onering:real.example:bug.example")
-  if r != "real.example" || b != "bug.example" { fmt.Println("FAIL"); os.Exit(1) }
-  r,_ = ParseOneRing("normal.host"); if r != "" { fmt.Println("FAIL normal"); os.Exit(1) }
-  fmt.Println("OK ParseOneRing logic")
-}
-GO
-  go run "$PARSE_GO" || fail=1
-  rm -f "$PARSE_GO"
+if command -v go >/dev/null && [ -d mihomo/component/tls ]; then
+  (cd mihomo && go test ./component/tls/... ./component/dialer/... ./adapter/outboundgroup/...) || fail=1
 fi
 
 [ "$fail" -eq 0 ] && echo ADHOC_VERIFY_PASS || { echo ADHOC_VERIFY_FAIL; exit 1; }

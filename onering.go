@@ -1,19 +1,10 @@
 package outbound
 
-import "strings"
+import tlsC "github.com/metacubex/mihomo/component/tls"
 
-// ParseOneRing parses OneRing format: onering:real:bug
+// ParseOneRing parses OneRing format: onering:real:bug[:mode].
 // Returns (real, bug) or ("", "") if not OneRing format.
-// real = TLS SNI domain, bug = TCP address/server domain.
 // Developer: JhopanStore (https://github.com/jhopan/clash-onering)
 func ParseOneRing(serverName string) (real, bug string) {
-	const prefix = "onering:"
-	if !strings.HasPrefix(strings.ToLower(serverName), prefix) {
-		return "", ""
-	}
-	parts := strings.SplitN(serverName, ":", 3)
-	if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
-		return "", ""
-	}
-	return strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
+	return tlsC.ParseOneRing(serverName)
 }
