@@ -126,7 +126,7 @@ build_one() {
     cd "$SRC"
     env CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" ${extra[@]+"${extra[@]}"} \
       go build -tags with_gvisor -trimpath \
-      -ldflags="$LDFLAGS -X https://github.com/vernesong/mihomo.git" \
+      -ldflags="$LDFLAGS -X https://github.com" \
       -o "../$DIST/$out" .
   ) && ls -lh "$DIST/$out" || { echo "[-] build failed: $out" >&2; return 1; }
 }
