@@ -4,7 +4,7 @@
 #
 #   bash build.sh --smart linux-arm64
 #   bash build.sh --ver Alpha all
-#   bash build.sh --ver v1.19.35 all
+#   bash build.sh --ver v1.19.29 all
 #   bash build.sh host
 set -euo pipefail
 
@@ -42,7 +42,7 @@ options:
 examples:
   bash build.sh --smart linux-arm64
   bash build.sh --smart --force all
-  bash build.sh --ver v1.19.35 linux-arm64
+  bash build.sh --ver v1.19.29 linux-arm64
   bash build.sh host
 EOF
 }
@@ -122,7 +122,6 @@ build_one() {
   shift 3 || true
   local extra=("$@")
   echo "[*] $out  ($goos/$goarch ${extra[*]:-})"
-
   (
     cd "$SRC"
     MOD_PATH="$(awk '/^module /{print $2; exit}' go.mod | tr -d '\r')"
@@ -131,7 +130,7 @@ build_one() {
       -ldflags="$LDFLAGS -X ${MOD_PATH}/constant.Version=${MH_VER_LABEL}" \
       -o "../$DIST/$out" .
   ) && ls -lh "$DIST/$out" || { echo "[-] build failed: $out" >&2; return 1; }
-
+}
 
 do_target() {
   local target="$1"; shift || true
@@ -169,5 +168,5 @@ else
 fi
 
 echo "[+] done → $ROOT/$DIST/"
-[ -n "$base_pin" ] && echo "[+] base Mihomo $base_pin + OneRing (Frdmx-Wrt)"
+[ -n "$base_pin" ] && echo "[+] base Mihomo $base_pin + OneRing (JhopanStore)"
 ls -lh "$DIST" | sed -n '1,20p'
