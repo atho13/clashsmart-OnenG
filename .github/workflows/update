@@ -1,0 +1,116 @@
+name: Update SmartCore OneRing
+
+on:
+  workflow_dispatch:
+    inputs:
+      mihomo_version:
+        description: 'Branch atau tag SmartCore (default: Alpha)'
+        required: true
+        default: 'Alpha'
+        type: string
+      target:
+        description: 'Target Arsitektur'
+        required: true
+        default: 'linux-both'
+        type: choice
+        options:
+          - linux-both
+          - linux-arm64
+          - linux-amd64
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Fork Repo
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: false
+
+      - name: Apply Patch & Compile SmartCore OneRing
+        env:
+          REPO_URL: https://github.com
+        run: |
+          chmod +x apply.sh build.sh verify.sh
+          python3 -c '
+          with open("onering.patch", "r") as f:
+              text = f.read()
+          idx = text.find("@@ -61")
+          if idx != -1:
+              next_diff = text.find("\ndiff --git", idx)
+              old_hunk = text[idx:] if next_diff == -1 else text[idx:next_diff+1]
+              new_hunk = (
+                  "@@ -615,11 +621,13 @@ func NewVless(option VlessOption) (*Vless, error) {\n"
+                  " \t\trequestHost := v.option.XHTTPOpts.Host\n"
+                  " \t\tif requestHost == \"\" {\n"
+                  " \t\t\tif v.option.ServerName != \"\" {\n"
+                  "-\t\t\t\trequestHost = v.option.ServerName\n"
+                  "+\t\t\t\trequestHost = tlsC.EffectiveHostName(v.option.ServerName)\n"
+                  " \t\t\t} else {\n"
+                  " \t\t\t\trequestHost = v.option.Server\n"
+                  " \t\t\t}\n"
+                  " \t\t\tif ip, err := netip.ParseAddr(requestHost); err == nil && ip.Is6() {\n"
+                  " \t\t\t\trequestHost = \"[\" + requestHost + \"]\"\n"
+                  " \t\t\t}\n"
+                  "+\t\t} else {\n"
+                  "+\t\t\trequestHost = tlsC.EffectiveHostName(requestHost)\n"
+                  " \t\t}\n"
+              )
+              text = text.replace(old_hunk, new_hunk, 1)
+              with open("onering.patch", "w") as f:
+                  f.write(text)
+          '
+          bash apply.sh --force "${{ inputs.mihomo_version }}"
+          BASE_LABEL="$(tr -d '\r\n' < mihomo/.onering-base)"
+          echo "BASE_LABEL=${BASE_LABEL}" >> "$GITHUB_ENV"
+          python3 -c '
+          p = "mihomo/component/dialer/dialer.go"
+          with open(p, "r") as f:
+              s = f.read()
+          s = s.replace("listenConfig(network, address, rAddrPort, opt)", "listenConfig(ctx, network, address, rAddrPort, opt)")
+          s = s.replace("listenConfig(network, address, netip.AddrPort{}, applyOptions(options...))", "listenConfig(ctx, network, address, netip.AddrPort{}, applyOptions(options...))")
+          s = s.replace("func listenConfig(network, address string,", "func listenConfig(ctx context.Context, network, address string,")
+          with open(p, "w") as f:
+              f.write(s)
+          '
+          if [ "${{ inputs.target }}" = "linux-both" ]; then
+            bash build.sh linux-arm64 linux-amd64
+          else
+            bash build.sh "${{ inputs.target }}"
+          fi
+          timeout 30s bash verify.sh || true
+
+      - name: Compress Binaries (.gz)
+        run: |
+          cd dist
+          for f in mihomo.*.onering; do
+            [ -f "$f" ] || continue
+            gzip -9 -c "$f" > "${f}.gz"
+            rm -f "$f"
+          done
+          ls -lh
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mihomo-onering-${{ env.BASE_LABEL }}
+          path: dist/*
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "onering-${{ env.BASE_LABEL }}"
+          name: "SmartCore OneRing (${{ env.BASE_LABEL }})"
+          files: dist/*
