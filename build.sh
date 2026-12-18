@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh — build portable Mihomo/Clash OneRing binary
-# Developer: JhopanStore  |  https://github.com/jhopan/clash-onering
+# Developer: Frdmx-Wrt
 #
 #   bash build.sh --ver v1.19.29 all
 #   bash build.sh -v 1.19.29 linux-arm64
