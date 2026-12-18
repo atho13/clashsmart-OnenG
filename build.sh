@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# build.sh — build portable Mihomo/Clash OneRing binary
+# build.sh — build portable Mihomo/SmartCore OneRing binary
 # Developer: Frdmx-Wrt
 #
-#   bash build.sh --ver v1.19.29 all
-#   bash build.sh -v 1.19.29 linux-arm64
+#   bash build.sh --smart linux-arm64
+#   bash build.sh --ver Alpha all
+#   bash build.sh --ver v1.19.35 all
 #   bash build.sh host
 set -euo pipefail
 
@@ -12,10 +13,13 @@ cd "$ROOT"
 
 SRC="${SRC:-mihomo}"
 DIST="${DIST:-dist}"
-MH_VER_LABEL="1.19.29-onering"
+SMART_REPO="${SMART_REPO:-https://github.com/vernesong/mihomo.git}"
+SMART_BRANCH="${SMART_BRANCH:-Alpha}"
+MH_VER_LABEL="alpha-smart-onering"
 LDFLAGS="${LDFLAGS:--s -w}"
 MARKER="func ParseOneRing"
 XVer=""
+SMART_MODE=0
 FORCE_APPLY=0
 TARGETS=()
 
@@ -30,19 +34,22 @@ targets:
   custom <goos> <goarch> [extra env...]
 
 options:
-  --ver, -v VER   clone/unduh Mihomo VER + apply OneRing, lalu build
-  --force, -f     re-clone base (dengan --ver)
+  --smart, -s     clone branch Alpha terbaru dari vernesong/mihomo + apply OneRing
+  --ver, -v VER   clone/unduh Mihomo VER (atau "Alpha" untuk SmartCore) + apply OneRing
+  --force, -f     re-clone base
   --help, -h
 
 examples:
-  bash build.sh --ver v1.19.29 linux-arm64
-  bash build.sh -v 1.19.29 all
+  bash build.sh --smart linux-arm64
+  bash build.sh --smart --force all
+  bash build.sh --ver v1.19.35 linux-arm64
   bash build.sh host
 EOF
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --smart|-s) SMART_MODE=1; shift ;;
     --ver|-v) shift; XVer="${1:?version required}"; shift ;;
     --force|-f) FORCE_APPLY=1; shift ;;
     --help|-h) usage; exit 0 ;;
@@ -54,7 +61,40 @@ done
 
 [ ${#TARGETS[@]} -eq 0 ] && TARGETS=(host)
 
-if [ -n "$XVer" ]; then
+if [ "${XVer,,}" = "alpha" ] || [ "${XVer,,}" = "smart" ]; then
+  SMART_MODE=1
+  XVer=""
+fi
+
+prepare_smart() {
+  if [ "$FORCE_APPLY" -eq 1 ] && [ -d "$SRC" ]; then
+    rm -rf "$SRC"
+  fi
+  if [ ! -d "$SRC/.git" ]; then
+    echo "[*] cloning $SMART_REPO ($SMART_BRANCH)..."
+    rm -rf "$SRC"
+    git clone --branch "$SMART_BRANCH" --depth 1 "$SMART_REPO" "$SRC"
+  else
+    echo "[*] updating existing $SRC ($SMART_BRANCH)..."
+    git -C "$SRC" fetch --depth 1 origin "$SMART_BRANCH"
+    git -C "$SRC" reset --hard "origin/$SMART_BRANCH"
+    git -C "$SRC" clean -fd
+  fi
+
+  local short_sha
+  short_sha="$(git -C "$SRC" rev-parse --short HEAD)"
+  local label="alpha-smart-${short_sha}"
+  echo "$label" > "$SRC/.onering-base"
+  echo "[*] latest SmartCore base: $label"
+
+  cp "$ROOT/onering.go" "$SRC/adapter/outbound/onering.go"
+  git -C "$SRC" apply --check "$ROOT/onering.patch"
+  git -C "$SRC" apply "$ROOT/onering.patch"
+}
+
+if [ "$SMART_MODE" -eq 1 ]; then
+  prepare_smart
+elif [ -n "$XVer" ]; then
   apply_args=("$XVer")
   [ "$FORCE_APPLY" -eq 1 ] && apply_args=(--force "$XVer")
   echo "[*] ensure base $XVer + OneRing"
@@ -63,11 +103,11 @@ if [ -n "$XVer" ]; then
 fi
 
 if [ ! -d "$SRC" ]; then
-  echo "[-] $SRC missing. pakai: bash build.sh --ver v1.19.29 all" >&2
+  echo "[-] $SRC missing. pakai: bash build.sh --smart all" >&2
   exit 1
 fi
 if ! grep -q "$MARKER" "$SRC/adapter/outbound/onering.go" 2>/dev/null; then
-  echo "[-] OneRing belum di tree. jalankan: bash apply.sh" >&2
+  echo "[-] OneRing belum di tree. jalankan: bash build.sh --smart atau bash apply.sh" >&2
   exit 1
 fi
 
@@ -86,7 +126,7 @@ build_one() {
     cd "$SRC"
     env CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" ${extra[@]+"${extra[@]}"} \
       go build -tags with_gvisor -trimpath \
-      -ldflags="$LDFLAGS -X github.com/metacubex/mihomo/constant.Version=$MH_VER_LABEL" \
+      -ldflags="$LDFLAGS -X https://github.com/vernesong/mihomo.git" \
       -o "../$DIST/$out" .
   ) && ls -lh "$DIST/$out" || { echo "[-] build failed: $out" >&2; return 1; }
 }
@@ -127,5 +167,5 @@ else
 fi
 
 echo "[+] done → $ROOT/$DIST/"
-[ -n "$base_pin" ] && echo "[+] base Mihomo $base_pin + OneRing (JhopanStore)"
+[ -n "$base_pin" ] && echo "[+] base Mihomo $base_pin + OneRing (Frdmx-Wrt)"
 ls -lh "$DIST" | sed -n '1,20p'
