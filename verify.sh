@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # verify.sh — cek patch OneRing Mihomo/Clash + binary
-# Developer: JhopanStore  |  https://github.com/jhopan/clash-onering
+# Developer: Frdmx-Wrt
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -9,7 +9,7 @@ fail=0
 
 [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] && { echo "usage: bash verify.sh [binary]"; exit 0; }
 
-echo "=== Mihomo/Clash OneRing verify (JhopanStore) ==="
+echo "=== Mihomo/Clash OneRing verify (Frdmx-Wrt) ==="
 
 [ -f onering.patch ] && echo "OK onering.patch" || { echo "FAIL onering.patch"; fail=1; }
 [ -f onering.go ] && grep -q "func ParseOneRing" onering.go && echo "OK onering.go" || { echo "FAIL onering.go"; fail=1; }
