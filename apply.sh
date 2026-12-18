@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # apply.sh — pilih versi Mihomo/Clash → clone → apply patch OneRing
-# Developer: JhopanStore  |  https://github.com/jhopan/clash-onering
+# Developer: Frdmx-Wrt
 #
 #   bash apply.sh
-#   bash apply.sh v1.19.29
-#   bash apply.sh --force v1.19.29
+#   bash apply.sh v1.19.35
+#   bash apply.sh --force v1.19.35
 #   bash apply.sh --list
 set -euo pipefail
 
@@ -14,7 +14,7 @@ cd "$ROOT"
 OUT_DIR="${OUT_DIR:-mihomo}"
 PATCH="${PATCH:-onering.patch}"
 ONERING_GO="${ONERING_GO:-onering.go}"
-DEFAULT_VER="v1.19.29"
+DEFAULT_VER="v1.19.35"
 MARKER="func ParseOneRing"
 FORCE=0
 MH_VER="${MH_VER:-}"
@@ -30,7 +30,7 @@ options:
   --help, -h
 
 version:
-  Mihomo tag, e.g. v1.19.29  (default: v1.19.29)
+  Mihomo tag, e.g. v1.19.35  (default: v1.19.35)
 
 env:
   MH_VER=...  OUT_DIR=...  PATCH=...
@@ -39,7 +39,7 @@ EOF
 
 list_tags() {
   echo "[*] recent Mihomo/Clash tags..."
-  git ls-remote --tags --refs https://github.com/MetaCubeX/mihomo.git 2>/dev/null \
+  git ls-remote --tags --refs https://github.com/vernesong/mihomo.git 2>/dev/null \
     | awk -F/ '{print $NF}' | grep -v '\^{}' | sort -V | tail -20 || true
 }
 
@@ -78,7 +78,7 @@ fi
 if [ "$need_clone" -eq 1 ]; then
   echo "[*] clone Mihomo $MH_VER → $OUT_DIR"
   rm -rf "$OUT_DIR"
-  if ! git clone --depth 1 --branch "$MH_VER" https://github.com/MetaCubeX/mihomo.git "$OUT_DIR"; then
+  if ! git clone --depth 1 --branch "$MH_VER" https://github.com/vernesong/mihomo.git "$OUT_DIR"; then
     echo "[-] clone gagal. cek tag: bash apply.sh --list" >&2
     exit 1
   fi
