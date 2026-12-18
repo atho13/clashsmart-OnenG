@@ -80,6 +80,19 @@ jobs:
           with open(p, "w") as f:
               f.write(s)
           '
+          python3 -c '
+          import re
+          p = "mihomo/adapter/adapter.go"
+          with open(p, "r") as f:
+              s = f.read()
+          s = re.sub(
+              r"tls\.BuildWebsocketHandshakeState\(([^,\n)]+)\)",
+              r"tls.BuildWebsocketHandshakeState(\1, nil)",
+              s,
+          )
+          with open(p, "w") as f:
+              f.write(s)
+          '
           if [ "${{ inputs.target }}" = "linux-both" ]; then
             bash build.sh linux-arm64 linux-amd64
           else
