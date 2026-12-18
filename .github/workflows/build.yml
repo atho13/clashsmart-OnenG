@@ -100,6 +100,12 @@ jobs:
           fi
           timeout 30s bash verify.sh || true
 
+      - name: Compress Binaries with UPX
+        run: |
+          sudo apt-get update && sudo apt-get install -y upx-ucl
+          upx --best --lzma dist/mihomo.*.onering
+          ls -lh dist/
+
       - name: Compress Binaries (.gz)
         run: |
           cd dist
