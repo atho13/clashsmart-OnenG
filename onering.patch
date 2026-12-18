@@ -1,0 +1,1185 @@
+diff --git a/adapter/outbound/hysteria.go b/adapter/outbound/hysteria.go
+index 2603295..c251684 100644
+--- a/adapter/outbound/hysteria.go
++++ b/adapter/outbound/hysteria.go
+@@ -152,6 +152,10 @@ func NewHysteria(option HysteriaOption) (*Hysteria, error) {
+ 	if option.SNI != "" {
+ 		serverName = option.SNI
+ 	}
++	// OneRing: onering:real:bug → SNI = real domain
++	if real, _ := ParseOneRing(serverName); real != "" {
++		serverName = real
++	}
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
+ 		TLSConfig: &tls.Config{
+diff --git a/adapter/outbound/hysteria2.go b/adapter/outbound/hysteria2.go
+index 8188d48..ec092f1 100644
+--- a/adapter/outbound/hysteria2.go
++++ b/adapter/outbound/hysteria2.go
+@@ -165,6 +165,10 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
+ 	if option.SNI != "" {
+ 		serverName = option.SNI
+ 	}
++	// OneRing: onering:real:bug → SNI = real domain
++	if real, _ := ParseOneRing(serverName); real != "" {
++		serverName = real
++	}
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
+ 		TLSConfig: &tls.Config{
+diff --git a/adapter/outbound/trojan.go b/adapter/outbound/trojan.go
+index d581e80..fcd5420 100644
+--- a/adapter/outbound/trojan.go
++++ b/adapter/outbound/trojan.go
+@@ -94,7 +94,7 @@ func (t *Trojan) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.
+ 		}
+ 
+ 		if t.option.SNI != "" {
+-			wsOpts.Host = t.option.SNI
++			wsOpts.Host = tlsC.EffectiveHostName(t.option.SNI)
+ 		}
+ 
+ 		if len(t.option.WSOpts.Headers) != 0 {
+@@ -108,11 +108,12 @@ func (t *Trojan) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.
+ 			alpn = t.option.ALPN
+ 		}
+ 
++		_, effNameVerify, _ := tlsC.ResolveTLSServerName(t.option.SNI, t.option.NameCertVerify, t.option.SkipCertVerify)
+ 		if t.shadowTLSConfig != nil || t.restlsConfig != nil || t.jlsConfig != nil {
+ 			c, err = vmess.StreamTLSConn(ctx, c, &vmess.TLSConfig{
+ 				Host:              t.option.SNI,
+ 				SkipCertVerify:    t.option.SkipCertVerify,
+-				NameCertVerify:    t.option.NameCertVerify,
++				NameCertVerify:    effNameVerify,
+ 				FingerPrint:       t.option.Fingerprint,
+ 				Certificate:       t.option.Certificate,
+ 				PrivateKey:        t.option.PrivateKey,
+@@ -135,7 +136,7 @@ func (t *Trojan) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.
+ 					ServerName:         t.option.SNI,
+ 				},
+ 				Fingerprint:    t.option.Fingerprint,
+-				NameCertVerify: t.option.NameCertVerify,
++				NameCertVerify: effNameVerify,
+ 				Certificate:    t.option.Certificate,
+ 				PrivateKey:     t.option.PrivateKey,
+ 			})
+@@ -314,7 +315,7 @@ func NewTrojan(option TrojanOption) (*Trojan, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	t.restlsConfig, err = option.RestlsOpts.Parse(option.SNI, option.ClientFingerprint)
++	t.restlsConfig, err = option.RestlsOpts.Parse(tlsC.EffectiveHostName(option.SNI), option.ClientFingerprint)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -385,7 +386,7 @@ func NewTrojan(option TrojanOption) (*Trojan, error) {
+ 		gunConfig := &gun.Config{
+ 			ServiceName:  option.GrpcOpts.GrpcServiceName,
+ 			UserAgent:    option.GrpcOpts.GrpcUserAgent,
+-			Host:         option.SNI,
++			Host:         tlsC.EffectiveHostName(option.SNI),
+ 			PingInterval: option.GrpcOpts.PingInterval,
+ 		}
+ 
+diff --git a/adapter/outbound/tuic.go b/adapter/outbound/tuic.go
+index c08c80f..0784ef9 100644
+--- a/adapter/outbound/tuic.go
++++ b/adapter/outbound/tuic.go
+@@ -132,6 +132,10 @@ func NewTuic(option TuicOption) (*Tuic, error) {
+ 	if option.SNI != "" {
+ 		serverName = option.SNI
+ 	}
++	// OneRing: onering:real:bug → SNI = real domain
++	if real, _ := ParseOneRing(serverName); real != "" {
++		serverName = real
++	}
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
+ 		TLSConfig: &tls.Config{
+diff --git a/adapter/outbound/vless.go b/adapter/outbound/vless.go
+index 4d076b5..1c30ac5 100644
+--- a/adapter/outbound/vless.go
++++ b/adapter/outbound/vless.go
+@@ -180,12 +180,18 @@ func (v *Vless) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
+ 			} else if host := wsOpts.Headers.Get("Host"); host != "" {
+ 				serverName = host
+ 			}
++			if wsOpts.Headers.Get("Host") == "" {
++				if effHost := tlsC.EffectiveHostName(serverName); effHost != "" && effHost != serverName {
++					wsOpts.Headers.Set("Host", effHost)
++				}
++			}
++			_, effNameVerify, _ := tlsC.ResolveTLSServerName(serverName, v.option.NameCertVerify, v.option.SkipCertVerify)
+ 
+ 			if v.shadowTLSConfig != nil || v.restlsConfig != nil || v.jlsConfig != nil {
+ 				c, err = vmess.StreamTLSConn(ctx, c, &vmess.TLSConfig{
+ 					Host:              serverName,
+ 					SkipCertVerify:    v.option.SkipCertVerify,
+-					NameCertVerify:    v.option.NameCertVerify,
++					NameCertVerify:    effNameVerify,
+ 					FingerPrint:       v.option.Fingerprint,
+ 					Certificate:       v.option.Certificate,
+ 					PrivateKey:        v.option.PrivateKey,
+@@ -207,7 +213,7 @@ func (v *Vless) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
+ 						NextProtos:         []string{"http/1.1"},
+ 					},
+ 					Fingerprint:    v.option.Fingerprint,
+-					NameCertVerify: v.option.NameCertVerify,
++					NameCertVerify: effNameVerify,
+ 					Certificate:    v.option.Certificate,
+ 					PrivateKey:     v.option.PrivateKey,
+ 				})
+@@ -573,7 +579,7 @@ func NewVless(option VlessOption) (*Vless, error) {
+ 		gunConfig := &gun.Config{
+ 			ServiceName:  option.GrpcOpts.GrpcServiceName,
+ 			UserAgent:    option.GrpcOpts.GrpcUserAgent,
+-			Host:         option.ServerName,
++			Host:         tlsC.EffectiveHostName(option.ServerName),
+ 			PingInterval: option.GrpcOpts.PingInterval,
+ 		}
+ 		if option.ServerName == "" {
+@@ -614,10 +620,12 @@ func NewVless(option VlessOption) (*Vless, error) {
+ 		requestHost := v.option.XHTTPOpts.Host
+ 		if requestHost == "" {
+ 			if v.option.ServerName != "" {
+-				requestHost = v.option.ServerName
++				requestHost = tlsC.EffectiveHostName(v.option.ServerName)
+ 			} else {
+ 				requestHost = v.option.Server
+ 			}
++		} else {
++			requestHost = tlsC.EffectiveHostName(requestHost)
+ 		}
+ 
+ 		var hKeepAlivePeriod time.Duration
+diff --git a/adapter/outbound/vmess.go b/adapter/outbound/vmess.go
+index aef7cce..7ed5e25 100644
+--- a/adapter/outbound/vmess.go
++++ b/adapter/outbound/vmess.go
+@@ -201,12 +201,18 @@ func (v *Vmess) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
+ 			} else if host := wsOpts.Headers.Get("Host"); host != "" {
+ 				serverName = host
+ 			}
++			if wsOpts.Headers.Get("Host") == "" {
++				if effHost := tlsC.EffectiveHostName(serverName); effHost != "" && effHost != serverName {
++					wsOpts.Headers.Set("Host", effHost)
++				}
++			}
++			_, effNameVerify, _ := tlsC.ResolveTLSServerName(serverName, v.option.NameCertVerify, v.option.SkipCertVerify)
+ 
+ 			if v.shadowTLSConfig != nil || v.restlsConfig != nil || v.jlsConfig != nil {
+ 				c, err = mihomoVMess.StreamTLSConn(ctx, c, &mihomoVMess.TLSConfig{
+ 					Host:              serverName,
+ 					SkipCertVerify:    v.option.SkipCertVerify,
+-					NameCertVerify:    v.option.NameCertVerify,
++					NameCertVerify:    effNameVerify,
+ 					FingerPrint:       v.option.Fingerprint,
+ 					Certificate:       v.option.Certificate,
+ 					PrivateKey:        v.option.PrivateKey,
+@@ -233,7 +239,7 @@ func (v *Vmess) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
+ 						NextProtos:         []string{"http/1.1"},
+ 					},
+ 					Fingerprint:    v.option.Fingerprint,
+-					NameCertVerify: v.option.NameCertVerify,
++					NameCertVerify: effNameVerify,
+ 					Certificate:    v.option.Certificate,
+ 					PrivateKey:     v.option.PrivateKey,
+ 				})
+@@ -518,7 +524,7 @@ func NewVmess(option VmessOption) (*Vmess, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	v.restlsConfig, err = option.RestlsOpts.Parse(option.ServerName, option.ClientFingerprint)
++	v.restlsConfig, err = option.RestlsOpts.Parse(tlsC.EffectiveHostName(option.ServerName), option.ClientFingerprint)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -603,7 +609,7 @@ func NewVmess(option VmessOption) (*Vmess, error) {
+ 		gunConfig := &gun.Config{
+ 			ServiceName:  option.GrpcOpts.GrpcServiceName,
+ 			UserAgent:    option.GrpcOpts.GrpcUserAgent,
+-			Host:         option.ServerName,
++			Host:         tlsC.EffectiveHostName(option.ServerName),
+ 			PingInterval: option.GrpcOpts.PingInterval,
+ 		}
+ 		if option.ServerName == "" {
+diff --git a/adapter/outboundgroup/fallback.go b/adapter/outboundgroup/fallback.go
+index 98aaf20..f37bcb0 100644
+--- a/adapter/outboundgroup/fallback.go
++++ b/adapter/outboundgroup/fallback.go
+@@ -30,6 +30,7 @@ func (f *Fallback) Now() string {
+ 
+ // DialContext implements C.ProxyAdapter
+ func (f *Fallback) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
++	ctx = f.applyInterface(ctx)
+ 	proxy := f.findAliveProxy(true)
+ 	c, err := proxy.DialContext(ctx, metadata)
+ 	if err == nil {
+@@ -53,6 +54,7 @@ func (f *Fallback) DialContext(ctx context.Context, metadata *C.Metadata) (C.Con
+ 
+ // ListenPacketContext implements C.ProxyAdapter
+ func (f *Fallback) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
++	ctx = f.applyInterface(ctx)
+ 	proxy := f.findAliveProxy(true)
+ 	pc, err := proxy.ListenPacketContext(ctx, metadata)
+ 	if err == nil {
+@@ -173,6 +175,7 @@ func NewFallback(option GroupCommonOption, fallbackOption FallbackOption, emptyF
+ 			MaxFailedTimes: option.MaxFailedTimes,
+ 			EmptyFallback:  emptyFallback,
+ 			Providers:      providers,
++			InterfaceName:  option.Interface,
+ 		}),
+ 		disableUDP:     option.DisableUDP,
+ 		testUrl:        option.URL,
+diff --git a/adapter/outboundgroup/groupbase.go b/adapter/outboundgroup/groupbase.go
+index eed45e0..ee168f4 100644
+--- a/adapter/outboundgroup/groupbase.go
++++ b/adapter/outboundgroup/groupbase.go
+@@ -11,6 +11,7 @@ import (
+ 	"github.com/metacubex/mihomo/adapter/outbound"
+ 	"github.com/metacubex/mihomo/common/atomic"
+ 	"github.com/metacubex/mihomo/common/utils"
++	"github.com/metacubex/mihomo/component/dialer"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	P "github.com/metacubex/mihomo/constant/provider"
+ 	"github.com/metacubex/mihomo/log"
+@@ -34,6 +35,7 @@ type GroupBase struct {
+ 	testTimeout       int
+ 	maxFailedTimes    int
+ 	emptyFallback     C.Proxy
++	interfaceName     string
+ 
+ 	// for GetProxies
+ 	getProxiesMutex  sync.Mutex
+@@ -53,6 +55,7 @@ type GroupBaseOption struct {
+ 	MaxFailedTimes int
+ 	EmptyFallback  C.Proxy
+ 	Providers      []P.ProxyProvider
++	InterfaceName  string
+ }
+ 
+ func NewGroupBase(opt GroupBaseOption) *GroupBase {
+@@ -89,6 +92,7 @@ func NewGroupBase(opt GroupBaseOption) *GroupBase {
+ 		testTimeout:       opt.TestTimeout,
+ 		maxFailedTimes:    opt.MaxFailedTimes,
+ 		emptyFallback:     opt.EmptyFallback,
++		interfaceName:     opt.InterfaceName,
+ 	}
+ 
+ 	if gb.testTimeout == 0 {
+@@ -113,6 +117,13 @@ func (gb *GroupBase) EmptyFallback() C.Proxy {
+ 	return gb.emptyFallback
+ }
+ 
++func (gb *GroupBase) applyInterface(ctx context.Context) context.Context {
++	if gb.interfaceName != "" {
++		return dialer.ContextWithInterface(ctx, gb.interfaceName)
++	}
++	return ctx
++}
++
+ func (gb *GroupBase) Touch() {
+ 	for _, pd := range gb.providers {
+ 		pd.Touch()
+@@ -235,6 +246,7 @@ func (gb *GroupBase) GetProxies(touch bool) []C.Proxy {
+ }
+ 
+ func (gb *GroupBase) URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (map[string]uint16, error) {
++	ctx = gb.applyInterface(ctx)
+ 	var wg sync.WaitGroup
+ 	var lock sync.Mutex
+ 	mp := map[string]uint16{}
+diff --git a/adapter/outboundgroup/loadbalance.go b/adapter/outboundgroup/loadbalance.go
+index 88d4674..432e3bd 100644
+--- a/adapter/outboundgroup/loadbalance.go
++++ b/adapter/outboundgroup/loadbalance.go
+@@ -82,6 +82,7 @@ func jumpHash(key uint64, buckets int32) int32 {
+ 
+ // DialContext implements C.ProxyAdapter
+ func (lb *LoadBalance) DialContext(ctx context.Context, metadata *C.Metadata) (c C.Conn, err error) {
++	ctx = lb.applyInterface(ctx)
+ 	proxy := lb.Unwrap(metadata, true)
+ 	c, err = proxy.DialContext(ctx, metadata)
+ 
+@@ -106,6 +107,7 @@ func (lb *LoadBalance) DialContext(ctx context.Context, metadata *C.Metadata) (c
+ 
+ // ListenPacketContext implements C.ProxyAdapter
+ func (lb *LoadBalance) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (pc C.PacketConn, err error) {
++	ctx = lb.applyInterface(ctx)
+ 	defer func() {
+ 		if err == nil {
+ 			pc.AppendToChains(lb)
+@@ -272,6 +274,7 @@ func NewLoadBalance(option GroupCommonOption, loadBalanceOption LoadBalanceOptio
+ 			MaxFailedTimes: option.MaxFailedTimes,
+ 			EmptyFallback:  emptyFallback,
+ 			Providers:      providers,
++			InterfaceName:  option.Interface,
+ 		}),
+ 		strategyFn:     strategyFn,
+ 		disableUDP:     option.DisableUDP,
+diff --git a/adapter/outboundgroup/parser.go b/adapter/outboundgroup/parser.go
+index e97f8da..4c8e4d5 100644
+--- a/adapter/outboundgroup/parser.go
++++ b/adapter/outboundgroup/parser.go
+@@ -43,6 +43,7 @@ type GroupCommonOption struct {
+ 	IncludeAllProviders bool     `group:"include-all-providers,omitempty"`
+ 	Hidden              bool     `group:"hidden,omitempty"`
+ 	Icon                string   `group:"icon,omitempty"`
++	Interface           string   `group:"interface-name,omitempty"`
+ }
+ 
+ func ParseProxyGroup(config map[string]any, proxyMap map[string]C.Proxy, providersMap map[string]P.ProxyProvider, AllProxies []string, AllProviders []string) (ProxyGroup, error) {
+@@ -62,9 +63,6 @@ func ParseProxyGroup(config map[string]any, proxyMap map[string]C.Proxy, provide
+ 	if _, ok := config["routing-mark"]; ok {
+ 		log.Errorln("The group [%s] with routing-mark configuration was removed, please set it directly on the proxy instead", groupOption.Name)
+ 	}
+-	if _, ok := config["interface-name"]; ok {
+-		log.Errorln("The group [%s] with interface-name configuration was removed, please set it directly on the proxy instead", groupOption.Name)
+-	}
+ 	if _, ok := config["dialer-proxy"]; ok {
+ 		log.Errorln("The group [%s] with dialer-proxy configuration is not allowed, please set it directly on the proxy instead", groupOption.Name)
+ 	}
+diff --git a/adapter/outboundgroup/selector.go b/adapter/outboundgroup/selector.go
+index 2fea750..6c398e9 100644
+--- a/adapter/outboundgroup/selector.go
++++ b/adapter/outboundgroup/selector.go
+@@ -22,6 +22,7 @@ type Selector struct {
+ 
+ // DialContext implements C.ProxyAdapter
+ func (s *Selector) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
++	ctx = s.applyInterface(ctx)
+ 	c, err := s.selectedProxy(true).DialContext(ctx, metadata)
+ 	if err == nil {
+ 		c.AppendToChains(s)
+@@ -31,6 +32,7 @@ func (s *Selector) DialContext(ctx context.Context, metadata *C.Metadata) (C.Con
+ 
+ // ListenPacketContext implements C.ProxyAdapter
+ func (s *Selector) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
++	ctx = s.applyInterface(ctx)
+ 	pc, err := s.selectedProxy(true).ListenPacketContext(ctx, metadata)
+ 	if err == nil {
+ 		pc.AppendToChains(s)
+@@ -133,6 +135,7 @@ func NewSelector(option GroupCommonOption, selectorOption SelectorOption, emptyF
+ 			MaxFailedTimes: option.MaxFailedTimes,
+ 			EmptyFallback:  emptyFallback,
+ 			Providers:      providers,
++			InterfaceName:  option.Interface,
+ 		}),
+ 		selected:   selectorOption.DefaultSelected,
+ 		disableUDP: option.DisableUDP,
+diff --git a/adapter/outboundgroup/urltest.go b/adapter/outboundgroup/urltest.go
+index 64e4def..d395f5d 100644
+--- a/adapter/outboundgroup/urltest.go
++++ b/adapter/outboundgroup/urltest.go
+@@ -55,6 +55,7 @@ func (u *URLTest) ForceSet(name string) {
+ 
+ // DialContext implements C.ProxyAdapter
+ func (u *URLTest) DialContext(ctx context.Context, metadata *C.Metadata) (c C.Conn, err error) {
++	ctx = u.applyInterface(ctx)
+ 	proxy := u.fast(true)
+ 	c, err = proxy.DialContext(ctx, metadata)
+ 	if err == nil {
+@@ -78,6 +79,7 @@ func (u *URLTest) DialContext(ctx context.Context, metadata *C.Metadata) (c C.Co
+ 
+ // ListenPacketContext implements C.ProxyAdapter
+ func (u *URLTest) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
++	ctx = u.applyInterface(ctx)
+ 	proxy := u.fast(true)
+ 	pc, err := proxy.ListenPacketContext(ctx, metadata)
+ 	if err == nil {
+@@ -209,6 +211,7 @@ func NewURLTest(option GroupCommonOption, urlTestOption URLTestOption, emptyFall
+ 			MaxFailedTimes: option.MaxFailedTimes,
+ 			EmptyFallback:  emptyFallback,
+ 			Providers:      providers,
++			InterfaceName:  option.Interface,
+ 		}),
+ 		fastSingle:     singledo.NewSingle[C.Proxy](time.Second * 10),
+ 		disableUDP:     option.DisableUDP,
+diff --git a/adapter/parser.go b/adapter/parser.go
+index 9599616..d919971 100644
+--- a/adapter/parser.go
++++ b/adapter/parser.go
+@@ -61,6 +61,11 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		if vmessOption.ServerName == "" {
++			if sni, ok := mapping["sni"].(string); ok && sni != "" {
++				vmessOption.ServerName = sni
++			}
++		}
+ 		proxy, err = outbound.NewVmess(*vmessOption)
+ 	case "vless":
+ 		vlessOption := &outbound.VlessOption{BasicOption: basicOption}
+@@ -68,6 +73,11 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 		if err != nil {
+ 			break
+ 		}
++		if vlessOption.ServerName == "" {
++			if sni, ok := mapping["sni"].(string); ok && sni != "" {
++				vlessOption.ServerName = sni
++			}
++		}
+ 		proxy, err = outbound.NewVless(*vlessOption)
+ 	case "snell":
+ 		snellOption := &outbound.SnellOption{BasicOption: basicOption}
+diff --git a/component/dialer/dialer.go b/component/dialer/dialer.go
+index c4e9c5c..ae19414 100644
+--- a/component/dialer/dialer.go
++++ b/component/dialer/dialer.go
+@@ -86,6 +86,9 @@ func ListenPacket(ctx context.Context, network, address string, rAddrPort netip.
+ 	if DefaultSocketHook != nil { // ignore interfaceName, routingMark when DefaultSocketHook not null (in CMFA)
+ 		socketHookToListenConfig(lc)
+ 	} else {
++		if opt.interfaceName == "" {
++			opt.interfaceName = InterfaceFromContext(ctx)
++		}
+ 		if opt.interfaceName == "" {
+ 			opt.interfaceName = DefaultInterface.Load()
+ 		}
+@@ -143,6 +146,9 @@ func dialContext(ctx context.Context, network string, destination netip.Addr, po
+ 	if DefaultSocketHook != nil { // ignore interfaceName, routingMark and tfo when DefaultSocketHook not null (in CMFA)
+ 		socketHookToToDialer(dialer)
+ 	} else {
++		if opt.interfaceName == "" {
++			opt.interfaceName = InterfaceFromContext(ctx)
++		}
+ 		if opt.interfaceName == "" {
+ 			opt.interfaceName = DefaultInterface.Load()
+ 		}
+@@ -365,6 +371,9 @@ func parseAddr(ctx context.Context, network, address string, preferResolver reso
+ 	if err != nil {
+ 		return nil, "-1", err
+ 	}
++	if strings.HasPrefix(strings.ToLower(host), "onering:") {
++		return nil, "-1", fmt.Errorf("refusing to resolve raw onering spec: %s", host)
++	}
+ 
+ 	if preferResolver == nil {
+ 		preferResolver = resolver.ProxyServerHostResolver
+diff --git a/component/dialer/options.go b/component/dialer/options.go
+index c1c622d..d1468fd 100644
+--- a/component/dialer/options.go
++++ b/component/dialer/options.go
+@@ -140,3 +140,22 @@ func applyOptions(options ...Option) option {
+ 	}
+ 	return opt
+ }
++
++type interfaceContextKey struct{}
++
++func ContextWithInterface(ctx context.Context, name string) context.Context {
++	if name == "" {
++		return ctx
++	}
++	return context.WithValue(ctx, interfaceContextKey{}, name)
++}
++
++func InterfaceFromContext(ctx context.Context) string {
++	if ctx == nil {
++		return ""
++	}
++	if v, ok := ctx.Value(interfaceContextKey{}).(string); ok {
++		return v
++	}
++	return ""
++}
+diff --git a/component/tls/onering.go b/component/tls/onering.go
+new file mode 100644
+index 0000000..16fb350
+--- /dev/null
++++ b/component/tls/onering.go
+@@ -0,0 +1,90 @@
++package tls
++
++import "strings"
++
++const (
++	OneRingModeFront  = "front"
++	OneRingModeSplit  = "split"
++	OneRingModeDesync = "desync"
++	OneRingModeReal   = "real"
++)
++
++// OneRingSpec describes a parsed onering:REAL:BUG[:MODE] serverName.
++type OneRingSpec struct {
++	Real string
++	Bug  string
++	Mode string
++}
++
++// ParseOneRingSpec parses OneRing format: onering:real:bug[:mode].
++// Default mode when omitted is "split" (split real SNI without Fake-SNI TTL injection).
++// Supported modes: desync, front, split, real.
++func ParseOneRingSpec(serverName string) (OneRingSpec, bool) {
++	const prefix = "onering:"
++	if !strings.HasPrefix(strings.ToLower(serverName), prefix) {
++		return OneRingSpec{}, false
++	}
++	parts := strings.SplitN(serverName[len(prefix):], ":", 3)
++	if len(parts) < 2 {
++		return OneRingSpec{}, false
++	}
++	realDomain := strings.TrimSpace(parts[0])
++	bugDomain := strings.TrimSpace(parts[1])
++	if realDomain == "" || bugDomain == "" {
++		return OneRingSpec{}, false
++	}
++	mode := OneRingModeSplit
++	if len(parts) == 3 {
++		m := strings.ToLower(strings.TrimSpace(parts[2]))
++		if m != "" {
++			switch m {
++			case OneRingModeFront, OneRingModeSplit, OneRingModeDesync, OneRingModeReal:
++				mode = m
++			default:
++				return OneRingSpec{}, false
++			}
++		}
++	}
++	return OneRingSpec{
++		Real: realDomain,
++		Bug:  bugDomain,
++		Mode: mode,
++	}, true
++}
++
++// ParseOneRing parses OneRing format: onering:real:bug[:mode].
++func ParseOneRing(serverName string) (real, bug string) {
++	spec, ok := ParseOneRingSpec(serverName)
++	if !ok {
++		return "", ""
++	}
++	return spec.Real, spec.Bug
++}
++
++// EffectiveHostName returns the real domain for HTTP Host / gRPC authority / ECH lookups.
++// It never returns a raw "onering:..." specification.
++func EffectiveHostName(serverName string) string {
++	if spec, ok := ParseOneRingSpec(serverName); ok {
++		return spec.Real
++	}
++	return serverName
++}
++
++// ResolveTLSServerName resolves the wire TLS ServerName and strict NameCertVerify
++// from serverName (supporting onering:real:bug[:mode]).
++func ResolveTLSServerName(serverName, nameCertVerify string, skipCertVerify bool) (wireSNI, effectiveNameCertVerify string, spec *OneRingSpec) {
++	effectiveNameCertVerify = nameCertVerify
++	s, ok := ParseOneRingSpec(serverName)
++	if !ok {
++		return serverName, effectiveNameCertVerify, nil
++	}
++	spec = &s
++	if s.Mode == OneRingModeFront {
++		wireSNI = s.Bug
++		if !skipCertVerify && effectiveNameCertVerify == "" {
++			effectiveNameCertVerify = s.Real
++		}
++		return wireSNI, effectiveNameCertVerify, spec
++	}
++	return s.Real, effectiveNameCertVerify, spec
++}
+diff --git a/component/tls/onering_desync.go b/component/tls/onering_desync.go
+new file mode 100644
+index 0000000..a99ba5d
+--- /dev/null
++++ b/component/tls/onering_desync.go
+@@ -0,0 +1,227 @@
++package tls
++
++import (
++	"bytes"
++	"crypto/rand"
++	"encoding/binary"
++	"net"
++	"os"
++	"strconv"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"github.com/metacubex/mihomo/log"
++)
++
++var desyncWarnOnce sync.Once
++
++// WrapOneRingConn wraps conn for split/desync ClientHello handling before TLS handshake.
++func WrapOneRingConn(c net.Conn, spec *OneRingSpec) net.Conn {
++	if c == nil || spec == nil {
++		return c
++	}
++	switch spec.Mode {
++	case OneRingModeSplit, OneRingModeDesync:
++		return &oneRingConn{
++			Conn: c,
++			spec: *spec,
++		}
++	default:
++		return c
++	}
++}
++
++type oneRingConn struct {
++	net.Conn
++	spec OneRingSpec
++	mu   sync.Mutex
++	done atomic.Bool
++}
++
++func (c *oneRingConn) RawConn() net.Conn {
++	return c.Conn
++}
++
++func (c *oneRingConn) NetConn() net.Conn {
++	return c.Conn
++}
++
++func (c *oneRingConn) Unwrap() net.Conn {
++	return c.Conn
++}
++
++func (c *oneRingConn) Upstream() any {
++	return c.Conn
++}
++
++func (c *oneRingConn) Write(p []byte) (int, error) {
++	if c.done.Load() {
++		return c.Conn.Write(p)
++	}
++
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if c.done.Load() {
++		return c.Conn.Write(p)
++	}
++	c.done.Store(true)
++
++	// Intercept only a complete initial TLS Handshake (0x16) ClientHello record.
++	if len(p) <= 5 || p[0] != 22 {
++		return c.Conn.Write(p)
++	}
++	recordLen := 5 + ((int(p[3]) << 8) | int(p[4]))
++	if len(p) < recordLen || recordLen <= 5 {
++		return c.Conn.Write(p)
++	}
++
++	if c.spec.Mode == OneRingModeDesync {
++		if err := injectFakeClientHello(c.Conn, c.spec.Bug); err != nil {
++			desyncWarnOnce.Do(func() {
++				log.Warnln("OneRing desync raw injection unavailable (falling back to TLS split): %v", err)
++			})
++		} else {
++			log.Debugln("OneRing desync: injected Fake-SNI=%s (TTL=%d), split Real-SNI=%s", c.spec.Bug, oneRingDesyncTTL(), c.spec.Real)
++		}
++	}
++
++	data := p[5:recordLen]
++	splitAt := len(data) / 2
++	if idx := bytes.Index(data, []byte(c.spec.Real)); idx >= 0 && len(c.spec.Real) >= 2 {
++		splitAt = idx + len(c.spec.Real)/2
++	}
++	if splitAt <= 0 || splitAt >= len(data) {
++		return c.Conn.Write(p)
++	}
++
++	rec1 := make([]byte, 5+splitAt)
++	rec1[0], rec1[1], rec1[2] = p[0], p[1], p[2]
++	rec1[3] = byte(splitAt >> 8)
++	rec1[4] = byte(splitAt)
++	copy(rec1[5:], data[:splitAt])
++
++	restLen := len(data) - splitAt
++	rec2 := make([]byte, 5+restLen)
++	rec2[0], rec2[1], rec2[2] = p[0], p[1], p[2]
++	rec2[3] = byte(restLen >> 8)
++	rec2[4] = byte(restLen)
++	copy(rec2[5:], data[splitAt:])
++
++	if _, err := c.Conn.Write(rec1); err != nil {
++		return 0, err
++	}
++	time.Sleep(time.Millisecond)
++	if _, err := c.Conn.Write(rec2); err != nil {
++		return 0, err
++	}
++	if len(p) > recordLen {
++		if _, err := c.Conn.Write(p[recordLen:]); err != nil {
++			return recordLen, err
++		}
++	}
++	return len(p), nil
++}
++
++// BuildFakeClientHello constructs a minimal valid TLS ClientHello packet carrying sni.
++func BuildFakeClientHello(sni string) []byte {
++	sniLen := len(sni)
++	sniExtLen := 2 + 1 + 2 + sniLen
++	svExtLen := 1 + 4
++	extsLen := (4 + sniExtLen) + (4 + svExtLen)
++
++	hsBodyLen := 2 + 32 + 1 + 32 + 2 + 8 + 1 + 1 + 2 + extsLen
++	hsTotalLen := 4 + hsBodyLen
++	pkt := make([]byte, 5+hsTotalLen)
++
++	pkt[0] = 22
++	pkt[1] = 0x03
++	pkt[2] = 0x01
++	binary.BigEndian.PutUint16(pkt[3:5], uint16(hsTotalLen))
++
++	pkt[5] = 0x01
++	pkt[6] = byte(hsBodyLen >> 16)
++	pkt[7] = byte(hsBodyLen >> 8)
++	pkt[8] = byte(hsBodyLen)
++
++	pos := 9
++	pkt[pos], pkt[pos+1] = 0x03, 0x03
++	pos += 2
++
++	_, _ = rand.Read(pkt[pos : pos+32])
++	pos += 32
++	pkt[pos] = 32
++	pos++
++	_, _ = rand.Read(pkt[pos : pos+32])
++	pos += 32
++
++	binary.BigEndian.PutUint16(pkt[pos:pos+2], 8)
++	binary.BigEndian.PutUint16(pkt[pos+2:pos+4], 0x1301)
++	binary.BigEndian.PutUint16(pkt[pos+4:pos+6], 0x1302)
++	binary.BigEndian.PutUint16(pkt[pos+6:pos+8], 0xc02f)
++	binary.BigEndian.PutUint16(pkt[pos+8:pos+10], 0xc02b)
++	pos += 10
++
++	pkt[pos] = 1
++	pkt[pos+1] = 0
++	pos += 2
++
++	binary.BigEndian.PutUint16(pkt[pos:pos+2], uint16(extsLen))
++	pos += 2
++
++	binary.BigEndian.PutUint16(pkt[pos:pos+2], 0x0000)
++	binary.BigEndian.PutUint16(pkt[pos+2:pos+4], uint16(sniExtLen))
++	binary.BigEndian.PutUint16(pkt[pos+4:pos+6], uint16(sniExtLen-2))
++	pkt[pos+6] = 0x00
++	binary.BigEndian.PutUint16(pkt[pos+7:pos+9], uint16(sniLen))
++	copy(pkt[pos+9:pos+9+sniLen], sni)
++	pos += 9 + sniLen
++
++	binary.BigEndian.PutUint16(pkt[pos:pos+2], 0x002b)
++	binary.BigEndian.PutUint16(pkt[pos+2:pos+4], uint16(svExtLen))
++	pkt[pos+4] = 4
++	binary.BigEndian.PutUint16(pkt[pos+5:pos+7], 0x0304)
++	binary.BigEndian.PutUint16(pkt[pos+7:pos+9], 0x0303)
++
++	return pkt
++}
++
++func oneRingDesyncTTL() int {
++	for _, key := range []string{"CLASH_ONERING_TTL", "XRAY_ONERING_TTL"} {
++		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
++			if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 64 {
++				return v
++			}
++		}
++	}
++	return 3
++}
++
++func unwrapTCPConn(c net.Conn) *net.TCPConn {
++	for i := 0; i < 12; i++ {
++		if c == nil {
++			return nil
++		}
++		if tc, ok := c.(*net.TCPConn); ok {
++			return tc
++		}
++		switch w := c.(type) {
++		case interface{ RawConn() net.Conn }:
++			c = w.RawConn()
++		case interface{ NetConn() net.Conn }:
++			c = w.NetConn()
++		case interface{ Unwrap() net.Conn }:
++			c = w.Unwrap()
++		case interface{ Upstream() any }:
++			if inner, ok := w.Upstream().(net.Conn); ok {
++				c = inner
++			} else {
++				return nil
++			}
++		default:
++			return nil
++		}
++	}
++	return nil
++}
+diff --git a/component/tls/onering_desync_linux.go b/component/tls/onering_desync_linux.go
+new file mode 100644
+index 0000000..a095029
+--- /dev/null
++++ b/component/tls/onering_desync_linux.go
+@@ -0,0 +1,210 @@
++//go:build linux
++
++package tls
++
++import (
++	"crypto/rand"
++	"encoding/binary"
++	"errors"
++	"net"
++
++	"golang.org/x/sys/unix"
++)
++
++const (
++	tcpRecvQueue = 1
++	tcpSendQueue = 2
++)
++
++func injectFakeClientHello(conn net.Conn, bugSNI string) error {
++	tc := unwrapTCPConn(conn)
++	if tc == nil {
++		return errors.New("underlying connection is not *net.TCPConn")
++	}
++	srcAddr, ok1 := tc.LocalAddr().(*net.TCPAddr)
++	dstAddr, ok2 := tc.RemoteAddr().(*net.TCPAddr)
++	if !ok1 || !ok2 {
++		return errors.New("non-TCP endpoint address")
++	}
++
++	rawConn, err := tc.SyscallConn()
++	if err != nil {
++		return err
++	}
++
++	var sndSeq, rcvSeq uint32
++	var soMark int
++	var boundIf string
++	var repairErr error
++	ctrlErr := rawConn.Control(func(fd uintptr) {
++		if m, err := unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK); err == nil {
++			soMark = m
++		}
++		if ifn, err := unix.GetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE); err == nil {
++			boundIf = ifn
++		}
++		if err := unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_REPAIR, unix.TCP_REPAIR_ON); err != nil {
++			repairErr = err
++			return
++		}
++		defer func() {
++			_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_REPAIR, unix.TCP_REPAIR_OFF)
++		}()
++
++		if err := unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_REPAIR_QUEUE, tcpSendQueue); err != nil {
++			repairErr = err
++			return
++		}
++		sq, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_QUEUE_SEQ)
++		if err != nil {
++			repairErr = err
++			return
++		}
++		if err := unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_REPAIR_QUEUE, tcpRecvQueue); err != nil {
++			repairErr = err
++			return
++		}
++		rq, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_QUEUE_SEQ)
++		if err != nil {
++			repairErr = err
++			return
++		}
++		sndSeq = uint32(sq)
++		rcvSeq = uint32(rq)
++	})
++	if ctrlErr != nil {
++		return ctrlErr
++	}
++	if repairErr != nil {
++		return repairErr
++	}
++
++	payload := BuildFakeClientHello(bugSNI)
++	ttl := oneRingDesyncTTL()
++
++	if src4, dst4 := srcAddr.IP.To4(), dstAddr.IP.To4(); src4 != nil && dst4 != nil {
++		return sendFakeTCP4(src4, dst4, uint16(srcAddr.Port), uint16(dstAddr.Port), sndSeq, rcvSeq, byte(ttl), soMark, boundIf, payload)
++	}
++	src16 := srcAddr.IP.To16()
++	dst16 := dstAddr.IP.To16()
++	if src16 == nil || dst16 == nil {
++		return errors.New("invalid IP address family")
++	}
++	return sendFakeTCP6(dst16, uint16(srcAddr.Port), uint16(dstAddr.Port), sndSeq, rcvSeq, ttl, soMark, boundIf, payload)
++}
++
++func sendFakeTCP4(srcIP, dstIP net.IP, srcPort, dstPort uint16, seq, ack uint32, ttl byte, soMark int, boundIf string, payload []byte) error {
++	sock, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_RAW)
++	if err != nil {
++		return err
++	}
++	defer unix.Close(sock)
++
++	if soMark != 0 {
++		_ = unix.SetsockoptInt(sock, unix.SOL_SOCKET, unix.SO_MARK, soMark)
++	}
++	if boundIf != "" {
++		_ = unix.SetsockoptString(sock, unix.SOL_SOCKET, unix.SO_BINDTODEVICE, boundIf)
++	}
++	if err := unix.SetsockoptInt(sock, unix.IPPROTO_IP, unix.IP_HDRINCL, 1); err != nil {
++		return err
++	}
++
++	tcpLen := 20 + len(payload)
++	totalLen := 20 + tcpLen
++	pkt := make([]byte, totalLen)
++
++	pkt[0] = 0x45
++	binary.BigEndian.PutUint16(pkt[2:4], uint16(totalLen))
++	var id [2]byte
++	_, _ = rand.Read(id[:])
++	pkt[4], pkt[5] = id[0], id[1]
++	pkt[6] = 0x40
++	pkt[8] = ttl
++	pkt[9] = unix.IPPROTO_TCP
++	copy(pkt[12:16], srcIP)
++	copy(pkt[16:20], dstIP)
++	binary.BigEndian.PutUint16(pkt[10:12], ipChecksum(pkt[:20]))
++
++	tcp := pkt[20:]
++	binary.BigEndian.PutUint16(tcp[0:2], srcPort)
++	binary.BigEndian.PutUint16(tcp[2:4], dstPort)
++	binary.BigEndian.PutUint32(tcp[4:8], seq)
++	binary.BigEndian.PutUint32(tcp[8:12], ack)
++	tcp[12] = 0x50
++	tcp[13] = 0x18
++	binary.BigEndian.PutUint16(tcp[14:16], 65535)
++	copy(tcp[20:], payload)
++	binary.BigEndian.PutUint16(tcp[16:18], tcpChecksum4(srcIP, dstIP, tcp))
++
++	var dst unix.SockaddrInet4
++	dst.Port = int(dstPort)
++	copy(dst.Addr[:], dstIP)
++	return unix.Sendto(sock, pkt, 0, &dst)
++}
++
++func sendFakeTCP6(dstIP net.IP, srcPort, dstPort uint16, seq, ack uint32, ttl int, soMark int, boundIf string, payload []byte) error {
++	sock, err := unix.Socket(unix.AF_INET6, unix.SOCK_RAW, unix.IPPROTO_TCP)
++	if err != nil {
++		return err
++	}
++	defer unix.Close(sock)
++
++	if soMark != 0 {
++		_ = unix.SetsockoptInt(sock, unix.SOL_SOCKET, unix.SO_MARK, soMark)
++	}
++	if boundIf != "" {
++		_ = unix.SetsockoptString(sock, unix.SOL_SOCKET, unix.SO_BINDTODEVICE, boundIf)
++	}
++	if err := unix.SetsockoptInt(sock, unix.IPPROTO_IPV6, unix.IPV6_UNICAST_HOPS, ttl); err != nil {
++		return err
++	}
++	if err := unix.SetsockoptInt(sock, unix.IPPROTO_IPV6, unix.IPV6_CHECKSUM, 16); err != nil {
++		return err
++	}
++
++	tcp := make([]byte, 20+len(payload))
++	binary.BigEndian.PutUint16(tcp[0:2], srcPort)
++	binary.BigEndian.PutUint16(tcp[2:4], dstPort)
++	binary.BigEndian.PutUint32(tcp[4:8], seq)
++	binary.BigEndian.PutUint32(tcp[8:12], ack)
++	tcp[12] = 0x50
++	tcp[13] = 0x18
++	binary.BigEndian.PutUint16(tcp[14:16], 65535)
++	copy(tcp[20:], payload)
++
++	var dst unix.SockaddrInet6
++	copy(dst.Addr[:], dstIP)
++	return unix.Sendto(sock, tcp, 0, &dst)
++}
++
++func ipChecksum(hdr []byte) uint16 {
++	var sum uint32
++	for i := 0; i < len(hdr); i += 2 {
++		sum += uint32(binary.BigEndian.Uint16(hdr[i : i+2]))
++	}
++	for sum > 0xffff {
++		sum = (sum >> 16) + (sum & 0xffff)
++	}
++	return ^uint16(sum)
++}
++
++func tcpChecksum4(srcIP, dstIP, tcp []byte) uint16 {
++	var sum uint32
++	sum += uint32(binary.BigEndian.Uint16(srcIP[0:2]))
++	sum += uint32(binary.BigEndian.Uint16(srcIP[2:4]))
++	sum += uint32(binary.BigEndian.Uint16(dstIP[0:2]))
++	sum += uint32(binary.BigEndian.Uint16(dstIP[2:4]))
++	sum += uint32(unix.IPPROTO_TCP)
++	sum += uint32(len(tcp))
++	for i := 0; i+1 < len(tcp); i += 2 {
++		sum += uint32(binary.BigEndian.Uint16(tcp[i : i+2]))
++	}
++	if len(tcp)%2 == 1 {
++		sum += uint32(tcp[len(tcp)-1]) << 8
++	}
++	for sum > 0xffff {
++		sum = (sum >> 16) + (sum & 0xffff)
++	}
++	return ^uint16(sum)
++}
+diff --git a/component/tls/onering_desync_other.go b/component/tls/onering_desync_other.go
+new file mode 100644
+index 0000000..b3eb8a9
+--- /dev/null
++++ b/component/tls/onering_desync_other.go
+@@ -0,0 +1,12 @@
++//go:build !linux
++
++package tls
++
++import (
++	"errors"
++	"net"
++)
++
++func injectFakeClientHello(_ net.Conn, _ string) error {
++	return errors.New("raw Fake-SNI desync is only supported on Linux")
++}
+diff --git a/component/tls/onering_test.go b/component/tls/onering_test.go
+new file mode 100644
+index 0000000..36b3e92
+--- /dev/null
++++ b/component/tls/onering_test.go
+@@ -0,0 +1,72 @@
++package tls
++
++import (
++	"bytes"
++	"net"
++	"testing"
++)
++
++func TestParseOneRingSpec(t *testing.T) {
++	cases := []struct {
++		in       string
++		wantOK   bool
++		wantReal string
++		wantBug  string
++		wantMode string
++	}{
++		{"onering:neva.example:support.zoom.us", true, "neva.example", "support.zoom.us", OneRingModeSplit},
++		{"onering:neva.example:support.zoom.us:desync", true, "neva.example", "support.zoom.us", OneRingModeDesync},
++		{"ONERING:neva.example:support.zoom.us:front", true, "neva.example", "support.zoom.us", OneRingModeFront},
++		{"onering:neva.example:support.zoom.us:split", true, "neva.example", "support.zoom.us", OneRingModeSplit},
++		{"onering:neva.example:support.zoom.us:real", true, "neva.example", "support.zoom.us", OneRingModeReal},
++		{"onering:neva.example:support.zoom.us:bad", false, "", "", ""},
++		{"normal.example.com", false, "", "", ""},
++	}
++	for _, tc := range cases {
++		spec, ok := ParseOneRingSpec(tc.in)
++		if ok != tc.wantOK {
++			t.Fatalf("ParseOneRingSpec(%q) ok=%v, want %v", tc.in, ok, tc.wantOK)
++		}
++		if ok && (spec.Real != tc.wantReal || spec.Bug != tc.wantBug || spec.Mode != tc.wantMode) {
++			t.Fatalf("ParseOneRingSpec(%q)=%+v, want (%s,%s,%s)", tc.in, spec, tc.wantReal, tc.wantBug, tc.wantMode)
++		}
++	}
++}
++
++func TestOneRingSplitRecord(t *testing.T) {
++	c1, c2 := net.Pipe()
++	defer c1.Close()
++	defer c2.Close()
++
++	spec := &OneRingSpec{Real: "neva.example.id", Bug: "support.zoom.us", Mode: OneRingModeSplit}
++	wrapped := WrapOneRingConn(c1, spec)
++
++	hello := BuildFakeClientHello("neva.example.id")
++	go func() {
++		_, _ = wrapped.Write(hello)
++	}()
++
++	var got []byte
++	buf := make([]byte, 512)
++	for len(got) < len(hello)+5 {
++		n, err := c2.Read(buf)
++		if err != nil {
++			t.Fatalf("read error: %v", err)
++		}
++		got = append(got, buf[:n]...)
++	}
++
++	// Must have split into 2 TLS handshake records (each starts with 0x16 0x03 0x01)
++	if got[0] != 22 {
++		t.Fatalf("expected TLS handshake record 22, got %d", got[0])
++	}
++	rec1Len := 5 + ((int(got[3]) << 8) | int(got[4]))
++	if rec1Len >= len(got) || got[rec1Len] != 22 {
++		t.Fatalf("expected second TLS record at %d, total=%d", rec1Len, len(got))
++	}
++	rebuilt := append([]byte{}, got[5:rec1Len]...)
++	rebuilt = append(rebuilt, got[rec1Len+5:]...)
++	if !bytes.Equal(rebuilt, hello[5:]) {
++		t.Fatalf("reassembled ClientHello mismatch")
++	}
++}
+diff --git a/transport/vmess/tls.go b/transport/vmess/tls.go
+index 6bede7f..aa6cf59 100644
+--- a/transport/vmess/tls.go
++++ b/transport/vmess/tls.go
+@@ -35,14 +35,15 @@ type TLSConfig struct {
+ }
+ 
+ func (cfg *TLSConfig) ToStdConfig() (*tls.Config, error) {
++	wireSNI, nameCertVerify, _ := tlsC.ResolveTLSServerName(cfg.Host, cfg.NameCertVerify, cfg.SkipCertVerify)
+ 	return ca.GetTLSConfig(ca.Option{
+ 		TLSConfig: &tls.Config{
+-			ServerName:         cfg.Host,
++			ServerName:         wireSNI,
+ 			InsecureSkipVerify: cfg.SkipCertVerify,
+ 			NextProtos:         cfg.NextProtos,
+ 		},
+ 		Fingerprint:    cfg.FingerPrint,
+-		NameCertVerify: cfg.NameCertVerify,
++		NameCertVerify: nameCertVerify,
+ 		Certificate:    cfg.Certificate,
+ 		PrivateKey:     cfg.PrivateKey,
+ 	})
+@@ -111,6 +112,9 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
+ 		return nil, err
+ 	}
+ 
++	_, _, oneRingSpec := tlsC.ResolveTLSServerName(cfg.Host, cfg.NameCertVerify, cfg.SkipCertVerify)
++	conn = tlsC.WrapOneRingConn(conn, oneRingSpec)
++
+ 	if clientFingerprint, ok := tlsC.GetFingerprint(cfg.ClientFingerprint); ok {
+ 		if cfg.Reality != nil {
+ 			return tlsC.GetRealityConn(ctx, conn, clientFingerprint, tlsConfig.ServerName, cfg.Reality)
+diff --git a/transport/vmess/websocket.go b/transport/vmess/websocket.go
+index 10b5cd0..ab68282 100644
+--- a/transport/vmess/websocket.go
++++ b/transport/vmess/websocket.go
+@@ -361,6 +361,12 @@ func streamWebsocketConn(ctx context.Context, conn net.Conn, c *WebsocketConfig,
+ 			config = config.Clone()
+ 			config.ServerName = c.Host
+ 		}
++		if wireSNI, _, spec := tlsC.ResolveTLSServerName(config.ServerName, "", config.InsecureSkipVerify); spec != nil {
++			cfgClone := config.Clone()
++			cfgClone.ServerName = wireSNI
++			config = cfgClone
++			conn = tlsC.WrapOneRingConn(conn, spec)
++		}
+ 
+ 		if clientFingerprint, ok := tlsC.GetFingerprint(c.ClientFingerprint); ok {
+ 			tlsConfig := tlsC.UConfig(config)
+@@ -408,6 +414,7 @@ func streamWebsocketConn(ctx context.Context, conn net.Conn, c *WebsocketConfig,
+ 		// domain name.
+ 		request.Host = host
+ 	}
++	request.Host = tlsC.EffectiveHostName(request.Host)
+ 	request.Header.Del("Host")
+ 
+ 	var secKey string
