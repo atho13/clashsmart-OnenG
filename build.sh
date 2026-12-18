@@ -122,14 +122,16 @@ build_one() {
   shift 3 || true
   local extra=("$@")
   echo "[*] $out  ($goos/$goarch ${extra[*]:-})"
+
   (
     cd "$SRC"
+    MOD_PATH="$(awk '/^module /{print $2; exit}' go.mod | tr -d '\r')"
     env CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" ${extra[@]+"${extra[@]}"} \
       go build -tags with_gvisor -trimpath \
-      -ldflags="$LDFLAGS -X https://github.com" \
+      -ldflags="$LDFLAGS -X ${MOD_PATH}/constant.Version=${MH_VER_LABEL}" \
       -o "../$DIST/$out" .
   ) && ls -lh "$DIST/$out" || { echo "[-] build failed: $out" >&2; return 1; }
-}
+
 
 do_target() {
   local target="$1"; shift || true
