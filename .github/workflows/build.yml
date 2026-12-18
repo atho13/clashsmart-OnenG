@@ -36,7 +36,7 @@ jobs:
 
       - name: Apply Patch & Compile SmartCore OneRing
         env:
-          REPO_URL: https://github.com
+          REPO_URL: https://github.com/vernesong/mihomo.git
         run: |
           chmod +x apply.sh build.sh verify.sh
           python3 -c '
