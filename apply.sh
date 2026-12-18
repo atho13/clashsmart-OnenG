@@ -41,9 +41,7 @@ EOF
 
 list_tags() {
   echo "[*] recent refs from $REPO_URL..."
-  git ls-remote --heads --tags --refs "$REPO_URL" 2>/dev/null \
-
-    | awk -F/ '{print $NF}' | grep -v '\^{}' | sort -V | tail -20 || true
+  git ls-remote --heads --tags --refs "$REPO_URL" 2>/dev/null | awk -F/ '{print $NF}' | grep -v '\^{}' | sort -V | tail -20 || true
 }
 
 while [ $# -gt 0 ]; do
