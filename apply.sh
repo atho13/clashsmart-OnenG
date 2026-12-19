@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-REPO_URL="${REPO_URL:-https://github.com}"
+REPO_URL="${REPO_URL:-https://github.com/vernesong/mihomo.git}"
 OUT_DIR="${OUT_DIR:-mihomo}"
 PATCH="${PATCH:-onering.patch}"
 ONERING_GO="${ONERING_GO:-onering.go}"
