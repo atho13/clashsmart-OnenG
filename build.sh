@@ -18,6 +18,7 @@ SMART_REPO="${SMART_REPO:-https://github.com/vernesong/mihomo.git}"
 SMART_BRANCH="${SMART_BRANCH:-Alpha}"
 LDFLAGS="${LDFLAGS:--s -w}"
 MARKER="func ParseOneRing"
+MH_VER_LABEL="${MH_VER_LABEL:-unknown-onering}"
 XVer=""
 SMART_REF=""
 SMART_MODE=0
@@ -35,7 +36,7 @@ targets:
   custom <goos> <goarch> [extra env...]
 
 options:
-  --smart, -s     clone branch Alpha terbaru dari vernesong/mihomo + apply OneRing
+  --smart, -s     clone/update branch Alpha terbaru dari vernesong/mihomo + apply OneRing
   --ver, -v VER   clone/unduh Mihomo VER ("Alpha", "smart", atau "alpha-smart-g<sha>" untuk SmartCore) + apply OneRing
   --force, -f     re-clone base dari nol
   --help, -h
@@ -87,6 +88,11 @@ prepare_smart() {
     rm -rf "$SRC"
   fi
 
+  if [ -d "$SRC/.git" ]; then
+    git -C "$SRC" remote set-url origin "$SMART_REPO"
+    git -C "$SRC" config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*"
+  fi
+
   if [ -n "$SMART_REF" ]; then
     if [ ! -d "$SRC/.git" ]; then
       echo "[*] cloning $SMART_REPO (full untuk checkout $SMART_REF)..."
@@ -101,7 +107,7 @@ prepare_smart() {
       fi
     fi
     git -C "$SRC" checkout --force "$SMART_REF"
-    git -C "$SRC" clean -fd
+    git -C "$SRC" clean -fdx
   else
     if [ ! -d "$SRC/.git" ]; then
       echo "[*] cloning $SMART_REPO ($SMART_BRANCH)..."
@@ -109,9 +115,10 @@ prepare_smart() {
       git clone --branch "$SMART_BRANCH" --depth 1 "$SMART_REPO" "$SRC"
     else
       echo "[*] updating existing $SRC ($SMART_BRANCH)..."
-      git -C "$SRC" fetch --depth 1 origin "$SMART_BRANCH"
-      git -C "$SRC" reset --hard "origin/$SMART_BRANCH"
-      git -C "$SRC" clean -fd
+      git -C "$SRC" fetch --depth 1 origin "+refs/heads/${SMART_BRANCH}:refs/remotes/origin/${SMART_BRANCH}"
+      git -C "$SRC" checkout -B "$SMART_BRANCH" "origin/${SMART_BRANCH}"
+      git -C "$SRC" reset --hard "origin/${SMART_BRANCH}"
+      git -C "$SRC" clean -fdx
     fi
   fi
 
