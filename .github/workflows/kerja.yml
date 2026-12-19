@@ -71,9 +71,9 @@ jobs:
 
           INPUT_VER="${{ inputs.mihomo_version }}"
           rm -rf mihomo
-
-          API_HOST="https://github.com/vernesong/mihomo.git"
-          API_URL="https://${API_HOST}/repos/vernesong/OpenClash/commits?sha=core&path=master/smart&per_page=1"
+          
+          GH_API="api.""https://github.com/vernesong/mihomo.git"
+          API_URL="https://${GH_API}/repos/vernesong/OpenClash/commits?sha=core&path=master/smart&per_page=5"
           if [ "${INPUT_VER,,}" = "alpha" ] || [ "${INPUT_VER,,}" = "smart" ]; then
             OC_SMART_VER="$(curl -fsSL -H "Accept: application/vnd.github+json" "$API_URL" | grep -oE 'alpha-smart-g[0-9a-f]+' | head -n1 || true)"
             if [ -n "$OC_SMART_VER" ]; then
@@ -83,7 +83,7 @@ jobs:
               echo "[*] Fallback ke HEAD branch $SMART_BRANCH di $SMART_REPO"
             fi
           fi
-
+          
           case "${INPUT_VER,,}" in
             alpha-smart-g*|alpha-smart-*)
               SHA="${INPUT_VER#alpha-smart-g}"
