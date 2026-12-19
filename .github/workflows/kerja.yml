@@ -72,21 +72,28 @@ jobs:
           INPUT_VER="${{ inputs.mihomo_version }}"
           rm -rf mihomo
 
+          if [ "${INPUT_VER,,}" = "alpha" ] || [ "${INPUT_VER,,}" = "smart" ]; then
+            OC_SMART_VER="$(curl -fsSL \
+              "https://github.com" \
+
+              | grep -oE 'alpha-smart-g[0-9a-f]+' | head -n1 || true)"
+            if [ -n "$OC_SMART_VER" ]; then
+              echo "[*] Versi SmartCore OpenClash (master/smart): $OC_SMART_VER"
+              INPUT_VER="$OC_SMART_VER"
+            else
+              echo "[*] Fallback ke HEAD branch $SMART_BRANCH di $SMART_REPO"
+            fi
+          fi
+
           case "${INPUT_VER,,}" in
-            alpha|smart)
-              git clone --branch "$SMART_BRANCH" --depth 1 "$SMART_REPO" mihomo
-              ;;
-            alpha-smart-g*)
+            alpha-smart-g*|alpha-smart-*)
               SHA="${INPUT_VER#alpha-smart-g}"
+              SHA="${SHA#alpha-smart-}"
               SHA="${SHA%-onering}"
-              git clone --branch "$SMART_BRANCH" "$SMART_REPO" mihomo
-              git -C mihomo checkout --force "$SHA"
-              ;;
-            alpha-smart-*)
-              SHA="${INPUT_VER#alpha-smart-}"
-              SHA="${SHA%-onering}"
-              git clone --branch "$SMART_BRANCH" "$SMART_REPO" mihomo
-              git -C mihomo checkout --force "$SHA"
+              git init mihomo
+              git -C mihomo remote add origin "$SMART_REPO"
+              git -C mihomo fetch --depth 1 origin "$SHA"
+              git -C mihomo checkout --force FETCH_HEAD
               ;;
             *)
               git clone --branch "$INPUT_VER" --depth 1 "$SMART_REPO" mihomo
