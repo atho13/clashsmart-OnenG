@@ -4,6 +4,7 @@
 #
 #   bash build.sh --smart linux-arm64
 #   bash build.sh --ver Alpha all
+#   bash build.sh --ver alpha-smart-g6a80483 linux-arm64
 #   bash build.sh --ver v1.19.29 all
 #   bash build.sh host
 set -euo pipefail
@@ -16,10 +17,9 @@ DIST="${DIST:-dist}"
 SMART_REPO="${SMART_REPO:-https://github.com/vernesong/mihomo.git}"
 SMART_BRANCH="${SMART_BRANCH:-Alpha}"
 LDFLAGS="${LDFLAGS:--s -w}"
-SMART_BRANCH="${SMART_BRANCH:-Alpha}"
-LDFLAGS="${LDFLAGS:--s -w}"
 MARKER="func ParseOneRing"
 XVer=""
+SMART_REF=""
 SMART_MODE=0
 FORCE_APPLY=0
 TARGETS=()
@@ -36,13 +36,14 @@ targets:
 
 options:
   --smart, -s     clone branch Alpha terbaru dari vernesong/mihomo + apply OneRing
-  --ver, -v VER   clone/unduh Mihomo VER (atau "Alpha" untuk SmartCore) + apply OneRing
-  --force, -f     re-clone base
+  --ver, -v VER   clone/unduh Mihomo VER ("Alpha", "smart", atau "alpha-smart-g<sha>" untuk SmartCore) + apply OneRing
+  --force, -f     re-clone base dari nol
   --help, -h
 
 examples:
   bash build.sh --smart linux-arm64
   bash build.sh --smart --force all
+  bash build.sh --ver alpha-smart-g6a80483 linux-arm64
   bash build.sh --ver v1.19.29 linux-arm64
   bash build.sh host
 EOF
@@ -62,31 +63,63 @@ done
 
 [ ${#TARGETS[@]} -eq 0 ] && TARGETS=(host)
 
-if [ "${XVer,,}" = "alpha" ] || [ "${XVer,,}" = "smart" ]; then
-  SMART_MODE=1
-  XVer=""
-fi
+case "${XVer,,}" in
+  alpha|smart)
+    SMART_MODE=1
+    XVer=""
+    ;;
+  alpha-smart-g*)
+    SMART_MODE=1
+    SMART_REF="${XVer#alpha-smart-g}"
+    SMART_REF="${SMART_REF%-onering}"
+    XVer=""
+    ;;
+  alpha-smart-*)
+    SMART_MODE=1
+    SMART_REF="${XVer#alpha-smart-}"
+    SMART_REF="${SMART_REF%-onering}"
+    XVer=""
+    ;;
+esac
 
 prepare_smart() {
   if [ "$FORCE_APPLY" -eq 1 ] && [ -d "$SRC" ]; then
     rm -rf "$SRC"
   fi
-  if [ ! -d "$SRC/.git" ]; then
-    echo "[*] cloning $SMART_REPO ($SMART_BRANCH)..."
-    rm -rf "$SRC"
-    git clone --branch "$SMART_BRANCH" --depth 1 "$SMART_REPO" "$SRC"
-  else
-    echo "[*] updating existing $SRC ($SMART_BRANCH)..."
-    git -C "$SRC" fetch --depth 1 origin "$SMART_BRANCH"
-    git -C "$SRC" reset --hard "origin/$SMART_BRANCH"
+
+  if [ -n "$SMART_REF" ]; then
+    if [ ! -d "$SRC/.git" ]; then
+      echo "[*] cloning $SMART_REPO (full untuk checkout $SMART_REF)..."
+      rm -rf "$SRC"
+      git clone --branch "$SMART_BRANCH" "$SMART_REPO" "$SRC"
+    else
+      echo "[*] fetching $SMART_REPO ($SMART_BRANCH) untuk checkout $SMART_REF..."
+      if [ -f "$SRC/.git/shallow" ]; then
+        git -C "$SRC" fetch --unshallow origin "$SMART_BRANCH"
+      else
+        git -C "$SRC" fetch origin "$SMART_BRANCH"
+      fi
+    fi
+    git -C "$SRC" checkout --force "$SMART_REF"
     git -C "$SRC" clean -fd
+  else
+    if [ ! -d "$SRC/.git" ]; then
+      echo "[*] cloning $SMART_REPO ($SMART_BRANCH)..."
+      rm -rf "$SRC"
+      git clone --branch "$SMART_BRANCH" --depth 1 "$SMART_REPO" "$SRC"
+    else
+      echo "[*] updating existing $SRC ($SMART_BRANCH)..."
+      git -C "$SRC" fetch --depth 1 origin "$SMART_BRANCH"
+      git -C "$SRC" reset --hard "origin/$SMART_BRANCH"
+      git -C "$SRC" clean -fd
+    fi
   fi
 
   local short_sha
-  short_sha="$(git -C "$SRC" rev-parse --short HEAD)"
-  local label="alpha-smart-${short_sha}"
+  short_sha="$(git -C "$SRC" rev-parse --short=7 HEAD)"
+  local label="alpha-smart-g${short_sha}"
   echo "$label" > "$SRC/.onering-base"
-  echo "[*] latest SmartCore base: $label"
+  echo "[*] SmartCore base: $label — $(git -C "$SRC" log -1 --format='%h (%ci) %s')"
 
   cp "$ROOT/onering.go" "$SRC/adapter/outbound/onering.go"
   git -C "$SRC" apply --check "$ROOT/onering.patch"
