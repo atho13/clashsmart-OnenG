@@ -74,7 +74,7 @@ jobs:
 
           if [ "${INPUT_VER,,}" = "alpha" ] || [ "${INPUT_VER,,}" = "smart" ]; then
             OC_SMART_VER="$(curl -fsSL \
-              "https://github.com" \
+              "https://github.com/vernesong/mihomo.git" \
 
               | grep -oE 'alpha-smart-g[0-9a-f]+' | head -n1 || true)"
             if [ -n "$OC_SMART_VER" ]; then
