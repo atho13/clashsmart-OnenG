@@ -38,7 +38,11 @@ jobs:
         env:
           SMART_REPO: https://github.com/vernesong/mihomo.git
           SMART_BRANCH: Alpha
+          INPUT_VER_RAW: ${{ inputs.mihomo_version }}
+          TARGET_INPUT: ${{ inputs.target }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           chmod +x apply.sh build.sh verify.sh
           python3 -c '
           with open("onering.patch", "r") as f:
@@ -69,13 +73,15 @@ jobs:
                   f.write(text)
           '
 
-          INPUT_VER="${{ inputs.mihomo_version }}"
+          INPUT_VER="$INPUT_VER_RAW"
           rm -rf mihomo
-          
-          GH_API="api.""https://github.com/vernesong/mihomo.git"
-          API_URL="https://${GH_API}/repos/vernesong/OpenClash/commits?sha=core&path=master/smart&per_page=5"
+
+          API_URL="https://github.com/vernesong/mihomo.git"
           if [ "${INPUT_VER,,}" = "alpha" ] || [ "${INPUT_VER,,}" = "smart" ]; then
-            OC_SMART_VER="$(curl -fsSL -H "Accept: application/vnd.github+json" "$API_URL" | grep -oE 'alpha-smart-g[0-9a-f]+' | head -n1 || true)"
+            OC_SMART_VER="$(curl -fsSL \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              "$API_URL" | grep -oE 'alpha-smart-g[0-9a-f]+' | head -n1 || true)"
             if [ -n "$OC_SMART_VER" ]; then
               echo "[*] Versi SmartCore OpenClash (master/smart): $OC_SMART_VER"
               INPUT_VER="$OC_SMART_VER"
@@ -83,7 +89,7 @@ jobs:
               echo "[*] Fallback ke HEAD branch $SMART_BRANCH di $SMART_REPO"
             fi
           fi
-          
+
           case "${INPUT_VER,,}" in
             alpha-smart-g*|alpha-smart-*)
               SHA="${INPUT_VER#alpha-smart-g}"
@@ -133,10 +139,10 @@ jobs:
               f.write(s)
           '
 
-          if [ "${{ inputs.target }}" = "linux-both" ]; then
+          if [ "$TARGET_INPUT" = "linux-both" ]; then
             bash build.sh linux-arm64 linux-amd64
           else
-            bash build.sh "${{ inputs.target }}"
+            bash build.sh "$TARGET_INPUT"
           fi
           timeout 30s bash verify.sh || true
 
